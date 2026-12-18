@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useAuth } from "../AuthContext";
 import { get, fmtPct, fmtInt, fmtDuration, fmtNum } from "../api";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
 import { getFavHeroes, getFavTeams, onFavChange } from "../favorites";
 import { HeroIcon } from "../HeroIcon";
 
 export default function Overview() {
+  const { user } = useAuth();
   const [season, setSeason] = useState<string>("");
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState("");
@@ -98,6 +100,13 @@ export default function Overview() {
               </option>
             ))}
           </select>
+          <Link
+            to={user ? "/records" : "/login"}
+            className={`btn btn-sm ${user ? "" : "btn-primary"}`}
+            style={{ whiteSpace: "nowrap" }}
+          >
+            {user ? `📒 ${user.nickname} 的記錄` : "🔑 登入 / 註冊"}
+          </Link>
         </div>
       </div>
 

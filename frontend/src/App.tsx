@@ -80,7 +80,18 @@ function LangToggle() {
 
 function UserBadge() {
   const { user, logout } = useAuth();
-  if (!user) return null;
+  if (!user) {
+    return (
+      <NavLink
+        to="/login"
+        className="btn btn-sm btn-primary"
+        style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+        title="登入或註冊帳號（自動保存人機對戰 BP 記錄）"
+      >
+        🔑 登入<span className="hide-sm"> / 註冊</span>
+      </NavLink>
+    );
+  }
   return (
     <div className="row" style={{ gap: 6, flexWrap: "nowrap", flexShrink: 0 }}>
       <NavLink to="/records" className="row" style={{ gap: 6, color: "inherit", flexWrap: "nowrap", whiteSpace: "nowrap" }}>
