@@ -21,6 +21,7 @@ import Battle from "./pages/Battle";
 import DraftSandbox from "./pages/DraftSandbox";
 import Login from "./pages/Login";
 import MyRecords from "./pages/MyRecords";
+import Feedback from "./pages/Feedback";
 
 const NAV = [
   { group: "數據", items: [
@@ -42,6 +43,7 @@ const NAV = [
   ]},
   { group: "我的", items: [
     { to: "/records", icon: "📒", label: "我的 BP 記錄" },
+    { to: "/feedback", icon: "💡", label: "意見回饋" },
     { to: "/login", icon: "🔑", label: "登入 / 註冊" },
   ]},
 ];
@@ -240,7 +242,7 @@ export default function App() {
     "/": "總覽儀表板", "/heroes": "英雄榜", "/teams": "戰隊榜",
     "/matches": "賽程與對局", "/research": "深度研究實驗室", "/analysis": "進階分析", "/lineup-predict": "陣容勝率預測", "/side-predict": "敗方選邊預測",
     "/advisor": "AI 參謀", "/battle": "AI 對戰", "/draft": "模擬 BP 沙盤",
-    "/records": "我的 BP 記錄", "/login": user ? "我的帳號" : "登入 / 註冊",
+    "/records": "我的 BP 記錄", "/feedback": "意見回饋", "/login": user ? "我的帳號" : "登入 / 註冊",
   };
   const title = Object.entries(titles).find(([k]) =>
     k === "/" ? loc.pathname === "/" : loc.pathname.startsWith(k))?.[1] || "KPL 數據平台";
@@ -262,8 +264,12 @@ export default function App() {
             {g.items.map(it => {
               const label = it.to === "/login" && user ? "我的帳號" : it.label;
               const icon = it.to === "/login" && user ? "⚙️" : it.icon;
+              const targetTo =
+                it.to === "/feedback" && loc.pathname !== "/feedback"
+                  ? `/feedback?from=${encodeURIComponent(loc.pathname)}`
+                  : it.to;
               return (
-                <NavLink key={it.to} to={it.to} end={(it as any).end}
+                <NavLink key={it.to} to={targetTo} end={(it as any).end}
                          className={({ isActive }) => "nav-item" + (isActive ? " active" : "")}>
                   <span className="nav-icon">{icon}</span>{label}
                 </NavLink>
@@ -318,6 +324,7 @@ export default function App() {
             <Route path="/advisor" element={<Advisor />} />
             <Route path="/battle" element={<Battle />} />
             <Route path="/draft" element={<DraftSandbox />} />
+            <Route path="/feedback" element={<Feedback />} />
             <Route path="/login" element={<Login />} />
             <Route path="/records" element={<RequireAuth><MyRecords /></RequireAuth>} />
             <Route path="*" element={<div className="empty">找不到頁面</div>} />
