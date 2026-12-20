@@ -84,15 +84,15 @@ export default function Overview() {
 
   return (
     <div>
-      <div className="row-between" style={{ marginBottom: 16 }}>
-        <div>
+      <div className="row-between overview-header" style={{ marginBottom: 14 }}>
+        <div style={{ minWidth: 0 }}>
           <h1 style={{ marginBottom: 2 }}>KPL 2026 賽季數據總覽</h1>
           <div className="muted small">
             {data.first_date} ~ {data.last_date} · {data.matches} 個 BO 系列 · {data.teams} 支戰隊
           </div>
         </div>
-        <div className="row">
-          <select value={season} onChange={e => setSeason(e.target.value)}>
+        <div className="row overview-actions">
+          <select className="overview-season-select" value={season} onChange={e => setSeason(e.target.value)}>
             <option value="">全部賽季</option>
             {data.seasons.map((s: any) => (
               <option key={s.season_id} value={s.season_id}>
@@ -103,7 +103,7 @@ export default function Overview() {
           <Link
             to={user ? "/records" : "/login"}
             className={`btn btn-sm ${user ? "" : "btn-primary"}`}
-            style={{ whiteSpace: "nowrap" }}
+            style={{ whiteSpace: "nowrap", flexShrink: 0 }}
           >
             {user ? `📒 ${user.nickname} 的記錄` : "🔑 登入 / 註冊"}
           </Link>
@@ -126,7 +126,7 @@ export default function Overview() {
         </div>
       )}
 
-      <div className="grid g3" style={{ marginBottom: 16 }}>
+      <div className="grid g3 kpi-grid" style={{ marginBottom: 16 }}>
         <div className="stat">
           <div className="stat-label">總局數</div>
           <div className="stat-value">{fmtInt(data.games)}</div>
@@ -166,23 +166,23 @@ export default function Overview() {
       <div className="card">
         <h2>近期對局（單局明細）</h2>
         <div className="table-wrap">
-          <table>
+          <table className="recent-table">
             <thead>
               <tr>
-                <th>日期</th><th>賽季</th><th>階段</th><th>局次</th><th>藍方</th>
+                <th>日期</th><th className="hide-sm">賽季</th><th>階段</th><th>局次</th><th>藍方</th>
                 <th>紅方</th><th>勝方</th>
               </tr>
             </thead>
             <tbody>
               {data.recent_games.map((g: any) => (
                 <tr key={g.id}>
-                  <td className="mono small">{g.date}</td>
-                  <td className="small mute2">{g.season_name || g.season_id}</td>
-                  <td className="small mute2">{g.stage || "—"}</td>
-                  <td className="small mute2">第 {(g.idx ?? 0) + 1} 局</td>
-                  <td><span className="pill pill-blue">{g.blue_team}</span></td>
-                  <td><span className="pill pill-red">{g.red_team}</span></td>
-                  <td>
+                  <td className="mono small nowrap">{g.date}</td>
+                  <td className="small mute2 hide-sm nowrap">{g.season_name || g.season_id}</td>
+                  <td className="small mute2 nowrap">{g.stage || "—"}</td>
+                  <td className="small mute2 nowrap">第 {(g.idx ?? 0) + 1} 局</td>
+                  <td className="nowrap"><span className="pill pill-blue">{g.blue_team}</span></td>
+                  <td className="nowrap"><span className="pill pill-red">{g.red_team}</span></td>
+                  <td className="nowrap">
                     <Link to={`/matches/${g.id}`}>{g.winner_team}</Link>
                   </td>
                 </tr>

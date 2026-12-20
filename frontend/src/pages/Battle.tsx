@@ -32,6 +32,7 @@ export default function Battle() {
   const [sidePreview, setSidePreview] = useState<any>(null);
   const [peakDraft, setPeakDraft] = useState<number[]>([]);
   const [aiLivePlaying, setAiLivePlaying] = useState(true);
+  const [setupOpen, setSetupOpen] = useState(() => (typeof window === "undefined" ? true : window.innerWidth > 780));
   const autoRunningRef = useRef(false);
   const syncedRecordRef = useRef<string>("");
   const savedRecordIdRef = useRef<Record<string, number>>({});
@@ -367,8 +368,19 @@ export default function Battle() {
         </div>
       </div>
 
-      <div className="card" style={{ marginTop: 12 }}>
-        <div className="row" style={{ marginBottom: 10 }}>
+      <div className="card setup-card" style={{ marginTop: 12 }}>
+        <div className="row-between setup-mobile-bar">
+          <button
+            type="button"
+            className="btn btn-sm setup-toggle-btn"
+            onClick={() => setSetupOpen(o => !o)}
+          >
+            ⚙️ 對局設定（{seriesFmt.toUpperCase()} · {playerSide === "B" ? "我藍" : playerSide === "R" ? "我紅" : "AI對戰"}）{setupOpen ? " ▴" : " ▾"}
+          </button>
+          <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => { newBattle(); if (window.innerWidth <= 780) setSetupOpen(false); }}>開始新局</button>
+        </div>
+        <div className={`setup-body${setupOpen ? " open" : ""}`}>
+        <div className="row setup-controls" style={{ marginBottom: 10 }}>
           <select value={seriesFmt} onChange={e => setSeriesFmt(e.target.value as any)}>
             <option value="single">單局模式</option>
             <option value="bo5">BO5 全局 BP（先 3 勝 + 敗方選邊）</option>
@@ -399,7 +411,7 @@ export default function Battle() {
             <option value="">首局紅方戰隊（不限）</option>
             {(meta?.teams || []).map((t: string) => <option key={t} value={t}>{t}</option>)}
           </select>
-          <button className="btn btn-primary" disabled={busy} onClick={() => newBattle()}>開始新局</button>
+          <button className="btn btn-primary hide-sm" disabled={busy} onClick={() => newBattle()}>開始新局</button>
         </div>
 
         <div className="row" style={{ gap: 8 }}>
@@ -457,6 +469,7 @@ export default function Battle() {
           setReplayStop={setReplayStop}
           onLaunchKpl={newBattle}
         />
+        </div>
         {msg && <div className="error-box" style={{ marginTop: 10 }}>{msg}</div>}
       </div>
 

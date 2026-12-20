@@ -25,6 +25,7 @@ export default function DraftSandbox() {
   const [blueUsedIds, setBlueUsedIds] = useState<number[]>([]);
   const [redUsedIds, setRedUsedIds] = useState<number[]>([]);
   const [aiDiff, setAiDiff] = useState("master");
+  const [setupOpen, setSetupOpen] = useState(() => (typeof window === "undefined" ? true : window.innerWidth > 780));
 
   const heroNames: Record<number, string> = useMemo(() => {
     const m: Record<number, string> = {};
@@ -252,8 +253,19 @@ export default function DraftSandbox() {
       </div>
 
       {/* 沙盤控制台 */}
-      <div className="card" style={{ marginTop: 12 }}>
-        <div className="row" style={{ marginBottom: 10 }}>
+      <div className="card setup-card" style={{ marginTop: 12 }}>
+        <div className="row-between setup-mobile-bar">
+          <button
+            type="button"
+            className="btn btn-sm setup-toggle-btn"
+            onClick={() => setSetupOpen(o => !o)}
+          >
+            ⚙️ 沙盤設定（{seriesFmt.toUpperCase()} · {blueTeam || "自由"} vs {redTeam || "自由"}）{setupOpen ? " ▴" : " ▾"}
+          </button>
+          <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => startSandbox()}>重開沙盤</button>
+        </div>
+        <div className={`setup-body${setupOpen ? " open" : ""}`}>
+        <div className="row setup-controls" style={{ marginBottom: 10 }}>
           <select value={seriesFmt} onChange={e => setSeriesFmt(e.target.value as any)}>
             <option value="single">單局沙盤</option>
             <option value="bo5">BO5 全局 BP 模擬</option>
@@ -263,7 +275,7 @@ export default function DraftSandbox() {
             <option value="">藍方戰隊（自由）</option>
             {(meta?.teams || []).map((t: string) => <option key={t} value={t}>{t}</option>)}
           </select>
-          <span className="mute2 small">vs</span>
+          <span className="mute2 small hide-sm">vs</span>
           <select value={redTeam} onChange={e => setRedTeam(e.target.value)}>
             <option value="">紅方戰隊（自由）</option>
             {(meta?.teams || []).map((t: string) => <option key={t} value={t}>{t}</option>)}
@@ -273,7 +285,7 @@ export default function DraftSandbox() {
             <option value="hard">參謀輔助：Hard</option>
             <option value="normal">參謀輔助：Normal</option>
           </select>
-          <button className="btn btn-primary" disabled={busy} onClick={() => startSandbox()}>重開模擬沙盤</button>
+          <button className="btn btn-primary hide-sm" disabled={busy} onClick={() => startSandbox()}>重開模擬沙盤</button>
           {bid && !state?.finished && (
             <button className="btn btn-sm" disabled={busy} onClick={doAutoplay}>AI 一鍵推演完本局</button>
           )}
@@ -302,6 +314,7 @@ export default function DraftSandbox() {
           onLaunchKpl={startSandbox}
           launchButtonLabel="重開模擬沙盤"
         />
+        </div>
         {msg && <div className="error-box" style={{ marginTop: 10 }}>{msg}</div>}
       </div>
 

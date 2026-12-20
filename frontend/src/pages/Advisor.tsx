@@ -149,7 +149,7 @@ export default function Advisor() {
         基於 KPL 實戰數據與陣容勝率分析系統，所有數字均來自真實統計，支援戰隊簡稱查詢。
       </div>
 
-      <div className="tabs">
+      <div className="tabs tabs-scroll">
         {SCENARIOS.map(s => (
           <div key={s.k} className={`tab ${scenario === s.k ? "active" : ""}`}
                onClick={() => { setScenario(s.k); setErr(""); }}>{s.label}</div>
@@ -159,7 +159,7 @@ export default function Advisor() {
       {err && <div className="error-box">{err}</div>}
 
       {scenario === "ask" && (
-        <div className="card" style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 290px)", minHeight: 420 }}>
+        <div className="card advisor-chat-card" style={{ display: "flex", flexDirection: "column", height: "calc(100dvh - 280px)", minHeight: 380 }}>
           <div style={{ flex: 1, overflowY: "auto", paddingRight: 6 }}>
             {msgs.length === 0 && (
               <div className="empty">
@@ -186,14 +186,14 @@ export default function Advisor() {
             ))}
             <div ref={endRef} />
           </div>
-          <div className="row" style={{ marginTop: 12 }}>
-            <input style={{ flex: 1 }} placeholder="問任何 KPL 數據問題（支援戰隊簡稱如 WB/TTG/AG、英雄名）…"
+          <div className="row advisor-input-row" style={{ marginTop: 12, flexWrap: "nowrap" }}>
+            <input style={{ flex: 1, minWidth: 0, fontSize: 13 }} placeholder="問 KPL 數據（如 WB、敖隐）…"
                    value={input} onChange={e => setInput(e.target.value)}
                    onKeyDown={e => e.key === "Enter" && askStream()} disabled={busy} />
-            <button className="btn btn-primary" disabled={busy || !input.trim()} onClick={() => askStream()}>
+            <button className="btn btn-primary" style={{ flexShrink: 0, whiteSpace: "nowrap" }} disabled={busy || !input.trim()} onClick={() => askStream()}>
               {busy ? "思考中…" : "送出"}
             </button>
-            <button className="btn btn-sm" onClick={() => setMsgs([])}>清空</button>
+            <button className="btn btn-sm" style={{ flexShrink: 0, whiteSpace: "nowrap" }} onClick={() => setMsgs([])}>清空</button>
           </div>
         </div>
       )}

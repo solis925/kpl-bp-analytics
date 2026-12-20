@@ -292,6 +292,7 @@ export default function KplDraftBoard({
                 <HeroIcon id={hid} name={hName} size={46} />
               ) : (
                 <div
+                  className="kpl-slot-empty-box"
                   style={{
                     width: 46,
                     height: 46,
@@ -415,7 +416,7 @@ export default function KplDraftBoard({
             <div className="kpl-hud-team-name" style={{ color: "var(--blue)" }}>
               {state.blue_team || "藍方"}
             </div>
-            <div className="row" style={{ gap: 5, marginTop: 2 }}>
+            <div className="row kpl-hud-tags" style={{ gap: 5, marginTop: 2 }}>
               <span className="pill pill-blue" style={{ fontSize: 10, padding: "1px 6px" }}>BLUE · 先手一搶</span>
               {state.player_side === "B" && <span className="pill pill-accent" style={{ fontSize: 10, padding: "1px 6px" }}>我方</span>}
             </div>
@@ -475,7 +476,7 @@ export default function KplDraftBoard({
             <div className="kpl-hud-team-name" style={{ color: "var(--red)" }}>
               {state.red_team || "紅方"}
             </div>
-            <div className="row" style={{ gap: 5, marginTop: 2, justifyContent: "flex-end" }}>
+            <div className="row kpl-hud-tags red" style={{ gap: 5, marginTop: 2 }}>
               {state.player_side === "R" && <span className="pill pill-accent" style={{ fontSize: 10, padding: "1px 6px" }}>我方</span>}
               <span className="pill pill-red" style={{ fontSize: 10, padding: "1px 6px" }}>RED · 末手 Counter</span>
             </div>
@@ -489,7 +490,7 @@ export default function KplDraftBoard({
           <div className="small mute2">🔥 巔峰對決無 Ban 位</div>
         ) : renderBanGroup("B")}
 
-        <div style={{ textAlign: "center" }}>
+        <div className="kpl-ban-wr" style={{ textAlign: "center" }}>
           {hideWinrate ? (
             <>
               <div className="row-between small" style={{ marginBottom: 4, fontWeight: 700 }}>
