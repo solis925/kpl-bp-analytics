@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { Settings2, ArrowRight, RotateCcw } from "lucide-react";
 import { get, post, fmtNum, fmtPct } from "../api";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
 import KplDraftBoard from "../components/KplDraftBoard";
@@ -244,12 +245,12 @@ export default function DraftSandbox() {
     <div>
       <div className="row-between" style={{ marginBottom: 4 }}>
         <div>
-          <h1 style={{ marginBottom: 2 }}>🧪 模擬 BP 沙盤（雙邊教練手操推演）</h1>
+          <h1 style={{ marginBottom: 2 }}>模擬 BP 沙盤</h1>
           <div className="muted small">
-            親手操盤紅藍雙方完整 20 手 KPL 10-Ban 全局 BP；支援戰隊風格、自訂殘餘英雄池、點擊進度數字回溯及即時換將建議。
+            親手操盤紅藍雙方完整 20 手 KPL 10-Ban 全局 BP；支援戰隊風格、自訂殘餘英雄池、點擊進度回溯及即時換將建議。
           </div>
         </div>
-        <Link to="/lineup-predict" className="btn btn-sm">快速 5v5 陣容直測 →</Link>
+        <Link to="/lineup-predict" className="btn btn-sm">快速 5v5 陣容直測 <ArrowRight size={13} /></Link>
       </div>
 
       {/* 沙盤控制台 */}
@@ -260,7 +261,10 @@ export default function DraftSandbox() {
             className="btn btn-sm setup-toggle-btn"
             onClick={() => setSetupOpen(o => !o)}
           >
-            ⚙️ 沙盤設定（{seriesFmt.toUpperCase()} · {blueTeam || "自由"} vs {redTeam || "自由"}）{setupOpen ? " ▴" : " ▾"}
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, overflow: "hidden", textOverflow: "ellipsis" }}>
+              <Settings2 size={14} strokeWidth={1.75} /> 沙盤設定（{seriesFmt.toUpperCase()} · {blueTeam || "自由"} vs {redTeam || "自由"}）
+            </span>
+            <span>{setupOpen ? "▴" : "▾"}</span>
           </button>
           <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => startSandbox()}>重開沙盤</button>
         </div>
@@ -291,7 +295,7 @@ export default function DraftSandbox() {
           )}
           {state && (state.events || []).length > 0 && !ser?.series_winner && (
             <button className="btn btn-sm" disabled={busy} onClick={() => doUndo()}>
-              {state.is_peak_duel && state.finished ? "↩ 撤回盲選" : "↩ 撤回上一手"}
+              <RotateCcw size={13} strokeWidth={1.75} /> {state.is_peak_duel && state.finished ? "撤回盲選" : "撤回上一手"}
             </button>
           )}
           {ser?.can_undo_game && (

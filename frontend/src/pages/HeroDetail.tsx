@@ -41,7 +41,7 @@ export default function HeroDetail() {
       { type: "value", name: "勝率", min: 0, max: 1, axisLabel: { color: "#93a1b5", formatter: (v: number) => `${(v * 100).toFixed(0)}%` }, splitLine: { show: false } },
     ],
     series: [
-      { name: "出場", type: "bar", data: trend.map((t: any) => t.pick), itemStyle: { color: "#3d7eff" }, barWidth: "48%" },
+      { name: "出場", type: "bar", data: trend.map((t: any) => t.pick), itemStyle: { color: "#e5a93c" }, barWidth: "48%" },
       {
         name: "勝率", type: "line", yAxisIndex: 1, smooth: true, symbolSize: 6,
         data: trend.map((t: any) => t.winrate.rate), lineStyle: { color: "#2ecc8f", width: 2 },

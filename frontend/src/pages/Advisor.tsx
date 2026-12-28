@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { MessageSquare, FileText, Swords, SearchCheck } from "lucide-react";
 import { post, get, apiUrl, fmtPct, fmtNum } from "../api";
 import { HeroIcon } from "../HeroIcon";
 import { toSimplified, toTraditional } from "../locale";
@@ -7,10 +8,10 @@ import { toSimplified, toTraditional } from "../locale";
 type Msg = { id: number; role: "user" | "bot"; text: string; tool?: string; done?: boolean };
 
 const SCENARIOS = [
-  { k: "ask", label: "💬 問數據" },
-  { k: "report", label: "📋 賽前報告" },
-  { k: "bp", label: "⚔️ BP 建議" },
-  { k: "review", label: "🔍 賽後復盤" },
+  { k: "ask", label: "問數據", Icon: MessageSquare },
+  { k: "report", label: "賽前報告", Icon: FileText },
+  { k: "bp", label: "BP 建議", Icon: Swords },
+  { k: "review", label: "賽後復盤", Icon: SearchCheck },
 ];
 
 export default function Advisor() {
@@ -150,10 +151,16 @@ export default function Advisor() {
       </div>
 
       <div className="tabs tabs-scroll">
-        {SCENARIOS.map(s => (
+        {SCENARIOS.map(s => {
+          const Icon = s.Icon;
+          return (
           <div key={s.k} className={`tab ${scenario === s.k ? "active" : ""}`}
-               onClick={() => { setScenario(s.k); setErr(""); }}>{s.label}</div>
-        ))}
+               style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+               onClick={() => { setScenario(s.k); setErr(""); }}>
+            <Icon size={14} strokeWidth={1.75} /> {s.label}
+          </div>
+          );
+        })}
       </div>
 
       {err && <div className="error-box">{err}</div>}

@@ -1,13 +1,14 @@
 import React, { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { Lightbulb, Bug, BarChart3, MessageCircle, CheckCircle2 } from "lucide-react";
 import { post } from "../api";
 import { useAuth } from "../AuthContext";
 
 const CATEGORIES = [
-  { key: "feature", label: "💡 功能建議" },
-  { key: "bug", label: "🐛 Bug 回報" },
-  { key: "data", label: "📊 數據勘誤" },
-  { key: "other", label: "💬 其他想法" },
+  { key: "feature", label: "功能建議", Icon: Lightbulb },
+  { key: "bug", label: "Bug 回報", Icon: Bug },
+  { key: "data", label: "數據勘誤", Icon: BarChart3 },
+  { key: "other", label: "其他想法", Icon: MessageCircle },
 ];
 
 export default function Feedback() {
@@ -56,14 +57,14 @@ export default function Feedback() {
 
   return (
     <div style={{ maxWidth: 680 }}>
-      <h1 style={{ marginBottom: 4 }}>💡 意見回饋</h1>
+      <h1 style={{ marginBottom: 4 }}>意見回饋</h1>
       <div className="muted small" style={{ marginBottom: 16 }}>
         歡迎提交功能建議、發現的 Bug、數據勘誤或任何改進想法；免登入即可送出，內容僅供站長檢視。
       </div>
       {doneId !== null ? (
         <div className="card" style={{ borderColor: "var(--green)" }}>
-          <div style={{ fontSize: 16, fontWeight: 700, color: "var(--green)", marginBottom: 8 }}>
-            ✅ 已收到你的建議，感謝回饋！
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 16, fontWeight: 700, color: "var(--green)", marginBottom: 8 }}>
+            <CheckCircle2 size={18} strokeWidth={2} /> 已收到你的建議，感謝回饋！
           </div>
           <div className="muted small" style={{ marginBottom: 14 }}>
             {doneId > 0 ? `回饋編號：#${doneId} · ` : ""}我們會定期檢視並持續優化網站體驗。
@@ -79,17 +80,20 @@ export default function Feedback() {
           <div>
             <div className="small mute2" style={{ marginBottom: 8 }}>意見類型</div>
             <div className="row" style={{ gap: 8 }}>
-              {CATEGORIES.map(c => (
+              {CATEGORIES.map(c => {
+                const Icon = c.Icon;
+                return (
                 <button
                   type="button"
                   key={c.key}
                   className={`chip${category === c.key ? " sel" : ""}`}
-                  style={{ padding: "6px 12px", fontSize: 13 }}
+                  style={{ padding: "6px 12px", fontSize: 13, gap: 6 }}
                   onClick={() => setCategory(c.key)}
                 >
-                  {c.label}
+                  <Icon size={14} strokeWidth={1.75} /> {c.label}
                 </button>
-              ))}
+                );
+              })}
             </div>
           </div>
 

@@ -41,9 +41,9 @@ export default function TeamDetail() {
     yAxis: { type: "value", scale: true, ...darkAxis },
     series: [{
       type: "line", data: elo.map((e: any) => e.elo), smooth: true, showSymbol: false,
-      lineStyle: { color: "#4f9dff", width: 2 },
+      lineStyle: { color: "#e5a93c", width: 2 },
       areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1,
-        colorStops: [{ offset: 0, color: "rgba(79,157,255,.35)" }, { offset: 1, color: "rgba(79,157,255,0)" }] } },
+        colorStops: [{ offset: 0, color: "rgba(229,169,60,.25)" }, { offset: 1, color: "rgba(229,169,60,0)" }] } },
     }],
   };
 
@@ -54,7 +54,7 @@ export default function TeamDetail() {
     yAxis: { type: "category", data: (d.heroes_used || []).slice(0, 15).map((h: any) => h.hero).reverse(), ...darkAxis },
     series: [{
       type: "bar", data: (d.heroes_used || []).slice(0, 15).map((h: any) => h.n).reverse(),
-      barWidth: "60%", itemStyle: { color: "#7c5cff" },
+      barWidth: "60%", itemStyle: { color: "#3b82f6" },
       label: { show: true, position: "right", color: "#93a1b5", fontSize: 11 },
     }],
   };
@@ -93,9 +93,9 @@ export default function TeamDetail() {
         {
           value: LANES.map(l => Math.round((laneMap[l.key]?.winrate ?? 0) * 100)),
           name: "分路勝率 (%)",
-          areaStyle: { color: "rgba(79,157,255,.28)" },
-          lineStyle: { color: "#4f9dff", width: 2 },
-          itemStyle: { color: "#4f9dff" },
+          areaStyle: { color: "rgba(229,169,60,.2)" },
+          lineStyle: { color: "#e5a93c", width: 2 },
+          itemStyle: { color: "#e5a93c" },
         },
         {
           value: LANES.map(l => Math.round(((laneMap[l.key]?.heroes ?? 0) / maxHeroPool) * 100)),

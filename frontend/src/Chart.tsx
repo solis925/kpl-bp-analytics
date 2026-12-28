@@ -125,16 +125,16 @@ export default function Chart({
 }
 
 export const darkAxis = {
-  axisLine: { lineStyle: { color: "#2d3748" } },
-  axisLabel: { color: "#9fb0c7", fontSize: 11 },
-  nameTextStyle: { color: "#9fb0c7", fontSize: 11, padding: [0, 0, 4, 0] },
-  splitLine: { lineStyle: { color: "rgba(56,70,94,.45)", type: "dashed" } },
+  axisLine: { lineStyle: { color: "rgba(226,232,240,.14)" } },
+  axisLabel: { color: "#8694a8", fontSize: 11 },
+  nameTextStyle: { color: "#8694a8", fontSize: 11, padding: [0, 0, 4, 0] },
+  splitLine: { lineStyle: { color: "rgba(226,232,240,.08)", type: "dashed" } },
 };
 
 export const tooltipStyle = {
-  backgroundColor: "rgba(18, 24, 34, 0.96)",
-  borderColor: "#334155",
+  backgroundColor: "rgba(15, 19, 27, 0.96)",
+  borderColor: "rgba(226,232,240,.16)",
   borderWidth: 1,
   padding: [10, 14],
-  textStyle: { color: "#edf2f7", fontSize: 12 },
+  textStyle: { color: "#edf1f7", fontSize: 12 },
 };

@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Routes, Route, NavLink, useLocation, useNavigate, Navigate } from "react-router-dom";
+import {
+  LayoutDashboard, Swords, Shield, Calendar, FlaskConical, BarChart3, Scale,
+  ArrowLeftRight, Sparkles, Gamepad2, Layers, BookOpen, MessageSquarePlus,
+  LogIn, Settings, Sun, Moon, Search, Menu, Clock,
+} from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { get } from "./api";
 import { HeroIcon, registerHeroMap } from "./HeroIcon";
@@ -25,26 +30,26 @@ import Feedback from "./pages/Feedback";
 
 const NAV = [
   { group: "數據", items: [
-    { to: "/", icon: "◎", label: "總覽儀表板", end: true },
-    { to: "/heroes", icon: "⚔", label: "英雄榜" },
-    { to: "/teams", icon: "🛡", label: "戰隊榜" },
-    { to: "/matches", icon: "📅", label: "賽程對局" },
+    { to: "/", icon: LayoutDashboard, label: "總覽儀表板", end: true },
+    { to: "/heroes", icon: Swords, label: "英雄榜" },
+    { to: "/teams", icon: Shield, label: "戰隊榜" },
+    { to: "/matches", icon: Calendar, label: "賽程對局" },
   ]},
   { group: "分析", items: [
-    { to: "/research", icon: "🔬", label: "深度研究" },
-    { to: "/analysis", icon: "📊", label: "進階分析" },
-    { to: "/lineup-predict", icon: "⚖️", label: "陣容勝率預測" },
-    { to: "/side-predict", icon: "🔄", label: "敗方選邊" },
+    { to: "/research", icon: FlaskConical, label: "深度研究" },
+    { to: "/analysis", icon: BarChart3, label: "進階分析" },
+    { to: "/lineup-predict", icon: Scale, label: "陣容勝率預測" },
+    { to: "/side-predict", icon: ArrowLeftRight, label: "敗方選邊" },
   ]},
   { group: "AI", items: [
-    { to: "/advisor", icon: "🧠", label: "AI 參謀" },
-    { to: "/battle", icon: "🎮", label: "AI 對戰" },
-    { to: "/draft", icon: "🧪", label: "模擬 BP 沙盤" },
+    { to: "/advisor", icon: Sparkles, label: "AI 參謀" },
+    { to: "/battle", icon: Gamepad2, label: "AI 對戰" },
+    { to: "/draft", icon: Layers, label: "模擬 BP 沙盤" },
   ]},
   { group: "我的", items: [
-    { to: "/records", icon: "📒", label: "我的 BP 記錄" },
-    { to: "/feedback", icon: "💡", label: "意見回饋" },
-    { to: "/login", icon: "🔑", label: "登入 / 註冊" },
+    { to: "/records", icon: BookOpen, label: "我的 BP 記錄" },
+    { to: "/feedback", icon: MessageSquarePlus, label: "意見回饋" },
+    { to: "/login", icon: LogIn, label: "登入 / 註冊" },
   ]},
 ];
 
@@ -56,8 +61,8 @@ function ThemeToggle() {
   }, [theme]);
   return (
     <button className="btn btn-sm btn-ghost" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            title="切換深淺色">
-      {theme === "dark" ? "☀" : "🌙"}
+            title="切換深淺色" aria-label="切換深淺色">
+      {theme === "dark" ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />}
     </button>
   );
 }
@@ -90,7 +95,7 @@ function UserBadge() {
         style={{ whiteSpace: "nowrap", flexShrink: 0 }}
         title="登入或註冊帳號（自動保存人機對戰 BP 記錄）"
       >
-        🔑 登入<span className="hide-sm"> / 註冊</span>
+        <LogIn size={14} strokeWidth={2} /> 登入<span className="hide-sm"> / 註冊</span>
       </NavLink>
     );
   }
@@ -263,7 +268,7 @@ export default function App() {
             <div className="nav-group-title">{g.group}</div>
             {g.items.map(it => {
               const label = it.to === "/login" && user ? "我的帳號" : it.label;
-              const icon = it.to === "/login" && user ? "⚙️" : it.icon;
+              const Icon = it.to === "/login" && user ? Settings : it.icon;
               const targetTo =
                 it.to === "/feedback" && loc.pathname !== "/feedback"
                   ? `/feedback?from=${encodeURIComponent(loc.pathname)}`
@@ -271,7 +276,7 @@ export default function App() {
               return (
                 <NavLink key={it.to} to={targetTo} end={(it as any).end}
                          className={({ isActive }) => "nav-item" + (isActive ? " active" : "")}>
-                  <span className="nav-icon">{icon}</span>{label}
+                  <span className="nav-icon"><Icon size={16} strokeWidth={1.75} /></span>{label}
                 </NavLink>
               );
             })}
@@ -284,17 +289,17 @@ export default function App() {
 
       <div className="main">
         <header className="topbar">
-          <button className="btn btn-sm btn-ghost mobile-menu-btn" onClick={() => setMenuOpen(o => !o)} title="選單">
-            ☰
+          <button className="btn btn-sm btn-ghost mobile-menu-btn" onClick={() => setMenuOpen(o => !o)} title="選單" aria-label="開啟選單">
+            <Menu size={16} strokeWidth={1.75} />
           </button>
           <div className="topbar-title">{title}</div>
           <div className="topbar-spacer" />
-          <button className="btn btn-sm btn-ghost" style={{ whiteSpace: "nowrap", flexShrink: 0 }} onClick={() => setSearchOpen(true)} title="全站搜尋 (Ctrl+K)">
-            🔍 <span className="small mute2 hide-sm">搜尋 Ctrl+K</span>
+          <button className="btn btn-sm btn-ghost" style={{ whiteSpace: "nowrap", flexShrink: 0 }} onClick={() => setSearchOpen(true)} title="全站搜尋 (Ctrl+K)" aria-label="全站搜尋">
+            <Search size={15} strokeWidth={1.75} /> <span className="small mute2 hide-sm">搜尋 Ctrl+K</span>
           </button>
           {warming && !health && (
             <span className="pill pill-amber small hide-sm" style={{ flexShrink: 0 }}>
-              ⏳ 喚醒 API 中…
+              <Clock size={12} strokeWidth={2} /> 喚醒 API 中…
             </span>
           )}
           {health?.games && (

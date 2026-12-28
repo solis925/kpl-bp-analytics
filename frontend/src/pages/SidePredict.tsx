@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { Gamepad2, ArrowRight } from "lucide-react";
 import { get, post, fmtPct } from "../api";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
 import { downloadCsv } from "../favorites";
@@ -70,12 +71,12 @@ export default function SidePredict() {
       {
         name: "輸紅後選藍%", type: "bar", barGap: "10%", barWidth: "38%",
         data: rows.map((r: any) => r.after_red_blue_prob).reverse(),
-        itemStyle: { color: "#3d7eff" },
+        itemStyle: { color: "#3b82f6", borderRadius: [0, 3, 3, 0] },
       },
       {
         name: "輸藍後選藍%", type: "bar", barWidth: "38%",
         data: rows.map((r: any) => r.after_blue_blue_prob).reverse(),
-        itemStyle: { color: "#7c5cff" },
+        itemStyle: { color: "#e5a93c", borderRadius: [0, 3, 3, 0] },
       },
     ],
   }), [rows]);
@@ -100,7 +101,7 @@ export default function SidePredict() {
             結合 KPL 賽季選邊歷史與全局 BP 剩餘英雄池局勢，評估敗方下一局優先選藍或選紅的傾向
           </div>
         </div>
-        <Link to="/battle" className="btn btn-sm btn-primary">🎮 去 BO5/BO7 實戰體驗 →</Link>
+        <Link to="/battle" className="btn btn-sm btn-primary"><Gamepad2 size={14} strokeWidth={2} /> BO5/BO7 實戰體驗 <ArrowRight size={13} /></Link>
       </div>
 
       {err && <div className="error-box">{err}</div>}

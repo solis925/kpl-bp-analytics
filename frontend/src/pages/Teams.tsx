@@ -33,10 +33,10 @@ export default function Teams() {
     series: [{
       type: "bar", data: sorted.map(t => t.elo).reverse(), barWidth: "60%",
       itemStyle: {
-        borderRadius: [0, 6, 6, 0],
+        borderRadius: [0, 3, 3, 0],
         color: (p: any) => {
           const v = p.value;
-          return v >= 1600 ? "#2ecc8f" : v >= 1510 ? "#4f9dff" : v >= 1450 ? "#f5b83d" : "#ff5577";
+          return v >= 1600 ? "#22b573" : v >= 1510 ? "#e5a93c" : v >= 1450 ? "#7c8ca3" : "#e04f67";
         },
       },
       label: { show: true, position: "right", color: "#9fb0c7", fontSize: 11, formatter: (p: any) => p.value },

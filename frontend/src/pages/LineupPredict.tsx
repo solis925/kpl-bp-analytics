@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { ArrowLeftRight, Layers, ArrowRight } from "lucide-react";
 import { get, post, fmtPct, fmtNum } from "../api";
 import { HeroIcon } from "../HeroIcon";
 import { toSimplified } from "../locale";
@@ -112,8 +113,8 @@ export default function LineupPredict() {
           </div>
         </div>
         <div className="row" style={{ gap: 8 }}>
-          <Link to="/side-predict" className="btn btn-sm">🔄 去敗方選邊預測</Link>
-          <Link to="/draft" className="btn btn-primary btn-sm">🧪 20 手模擬 BP 沙盤 →</Link>
+          <Link to="/side-predict" className="btn btn-sm"><ArrowLeftRight size={13} strokeWidth={1.75} /> 敗方選邊預測</Link>
+          <Link to="/draft" className="btn btn-primary btn-sm"><Layers size={13} strokeWidth={2} /> 20 手模擬 BP 沙盤 <ArrowRight size={13} /></Link>
         </div>
       </div>
 
@@ -135,7 +136,10 @@ export default function LineupPredict() {
 
           <div className="grid g2" style={{ gap: 10 }}>
             <div>
-              <h2 style={{ color: "var(--blue)", marginBottom: 8 }}>🔵 藍方 5 席（{blue.length}/5）</h2>
+              <h2 style={{ color: "var(--blue)", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
+                <span style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--blue)", display: "inline-block" }} />
+                藍方 5 席（{blue.length}/5）
+              </h2>
               <div className="stack" style={{ gap: 6 }}>
                 {[0, 1, 2, 3, 4].map(i => {
                   const hn = blue[i];
@@ -156,7 +160,10 @@ export default function LineupPredict() {
               </div>
             </div>
             <div>
-              <h2 style={{ color: "var(--red)", marginBottom: 8 }}>🔴 紅方 5 席（{red.length}/5）</h2>
+              <h2 style={{ color: "var(--red)", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
+                <span style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--red)", display: "inline-block" }} />
+                紅方 5 席（{red.length}/5）
+              </h2>
               <div className="stack" style={{ gap: 6 }}>
                 {[0, 1, 2, 3, 4].map(i => {
                   const hn = red[i];

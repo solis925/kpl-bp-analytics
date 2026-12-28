@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { BookOpen, Shield, Star } from "lucide-react";
 import { useAuth } from "../AuthContext";
 import { get, fmtPct, fmtInt, fmtDuration, fmtNum } from "../api";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
@@ -44,12 +45,10 @@ export default function Overview() {
         type: "bar", data: data.top_picked.map((h: any) => ({
           value: h.picks,
           itemStyle: {
-            borderRadius: [6, 6, 0, 0],
-            color: h.winrate?.rate > 0.5
-              ? { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#38bdf8" }, { offset: 1, color: "#2563eb" }] }
-              : { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#818cf8" }, { offset: 1, color: "#4f46e5" }] },
+            borderRadius: [4, 4, 0, 0],
+            color: h.winrate?.rate > 0.5 ? "#3b82f6" : "#4b5c78",
           },
-        })), barWidth: "56%", label: { show: true, position: "top", color: "#9fb0c7", fontSize: 10.5 },
+        })), barWidth: "56%", label: { show: true, position: "top", color: "#9aa6b8", fontSize: 11 },
         tooltip: {
           formatter: (p: any) => {
             const h = data.top_picked[p.dataIndex];
@@ -75,10 +74,10 @@ export default function Overview() {
       data: data.top_banned.map((h: any) => h.bans),
       barWidth: "56%",
       itemStyle: {
-        borderRadius: [6, 6, 0, 0],
-        color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#ff6b8b" }, { offset: 1, color: "#e11d48" }] },
+        borderRadius: [4, 4, 0, 0],
+        color: "#e04f67",
       },
-      label: { show: true, position: "top", color: "#9fb0c7", fontSize: 10.5 },
+      label: { show: true, position: "top", color: "#9aa6b8", fontSize: 11 },
     }],
   };
 
@@ -100,22 +99,24 @@ export default function Overview() {
               </option>
             ))}
           </select>
-          <Link
-            to={user ? "/records" : "/login"}
-            className={`btn btn-sm ${user ? "" : "btn-primary"}`}
-            style={{ whiteSpace: "nowrap", flexShrink: 0 }}
-          >
-            {user ? `📒 ${user.nickname} 的記錄` : "🔑 登入 / 註冊"}
-          </Link>
+          {user && (
+            <Link
+              to="/records"
+              className="btn btn-sm"
+              style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+            >
+              <BookOpen size={14} strokeWidth={1.75} /> {user.nickname} 的記錄
+            </Link>
+          )}
         </div>
       </div>
 
       {(favTeams.length > 0 || favHeroes.length > 0) && (
         <div className="card card-tight" style={{ marginBottom: 14 }}>
           <div className="row" style={{ gap: 8 }}>
-            <b className="small">⭐ 我的收藏：</b>
+            <b className="small" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><Star size={14} strokeWidth={1.75} color="var(--accent)" /> 我的收藏</b>
             {favTeams.map(t => (
-              <Link key={`ft-${t}`} to={`/teams/${encodeURIComponent(t)}`} className="chip pick-b sm">🛡 {t}</Link>
+              <Link key={`ft-${t}`} to={`/teams/${encodeURIComponent(t)}`} className="chip pick-b sm"><Shield size={12} strokeWidth={1.75} style={{ marginRight: 4 }} /> {t}</Link>
             ))}
             {favHeroes.map(h => (
               <Link key={`fh-${h}`} to={`/heroes/${encodeURIComponent(h)}`} className="chip sel sm" style={{ gap: 5 }}>
@@ -152,7 +153,7 @@ export default function Overview() {
         <div className="card">
           <h2>最常出場英雄 Top 10</h2>
           <div className="muted small" style={{ marginBottom: 8 }}>
-            亮藍 = 勝率 &gt; 50%，紫藍 = 低於 50%
+            藍色 = 勝率 &gt; 50%，石板灰 = 低於 50%
           </div>
           <Chart option={heroOption} height={300} />
         </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { Settings2, Zap, ArrowRight, RotateCcw } from "lucide-react";
 import { del, get, post, fmtPct } from "../api";
 import { useAuth } from "../AuthContext";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
@@ -355,16 +356,16 @@ export default function Battle() {
     <div>
       <div className="row-between" style={{ marginBottom: 4 }}>
         <div>
-          <h1 style={{ marginBottom: 2 }}>AI 對戰（KPL 標準全局 BP · 戰術博弈引擎）</h1>
+          <h1 style={{ marginBottom: 2 }}>AI 對戰</h1>
           <div className="muted small">
-            支援單局 / BO5 / BO7 全局 BP（含第 7 局真實盲選巔峰對決）；AI 輸了自動使用「敗方選邊模型 V3」決定下一局藍紅方！
+            支援單局 / BO5 / BO7 全局 BP（含第 7 局盲選巔峰對決）與 AI 敗方選邊預測。
           </div>
         </div>
         <div className="row" style={{ gap: 8 }}>
           {state?.engine_info?.available && (
-            <span className="pill pill-green">⚡ {state.engine_info.engine}</span>
+            <span className="pill pill-green"><Zap size={12} strokeWidth={2} /> {state.engine_info.engine}</span>
           )}
-          <Link to="/draft" className="btn btn-sm">🧪 去雙邊模擬 BP 沙盤 →</Link>
+          <Link to="/draft" className="btn btn-sm">雙邊模擬 BP 沙盤 <ArrowRight size={13} /></Link>
         </div>
       </div>
 
@@ -375,7 +376,10 @@ export default function Battle() {
             className="btn btn-sm setup-toggle-btn"
             onClick={() => setSetupOpen(o => !o)}
           >
-            ⚙️ 對局設定（{seriesFmt.toUpperCase()} · {playerSide === "B" ? "我藍" : playerSide === "R" ? "我紅" : "AI對戰"}）{setupOpen ? " ▴" : " ▾"}
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, overflow: "hidden", textOverflow: "ellipsis" }}>
+              <Settings2 size={14} strokeWidth={1.75} /> 對局設定（{seriesFmt.toUpperCase()} · {playerSide === "B" ? "我藍" : playerSide === "R" ? "我紅" : "AI對戰"}）
+            </span>
+            <span>{setupOpen ? "▴" : "▾"}</span>
           </button>
           <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => { newBattle(); if (window.innerWidth <= 780) setSetupOpen(false); }}>開始新局</button>
         </div>
@@ -426,16 +430,16 @@ export default function Battle() {
           {state && !state.finished && (
             <>
               <button className="btn btn-sm" disabled={busy} onClick={() => { setAiLivePlaying(false); doAuto(); }}>AI 走這步</button>
-              <button className="btn btn-sm" disabled={busy} onClick={() => { setAiLivePlaying(false); loadSugg(); }}>⚡ 參謀建議</button>
+              <button className="btn btn-sm" disabled={busy} onClick={() => { setAiLivePlaying(false); loadSugg(); }}><Zap size={13} strokeWidth={1.75} /> 參謀建議</button>
             </>
           )}
           {state && (state.events || []).length > 0 && !ser?.series_winner && (
             <button className="btn btn-sm" disabled={busy} onClick={() => doUndo()}>
-              {state.is_peak_duel && state.finished
-                ? "↩ 撤回盲選重選"
+              <RotateCcw size={13} strokeWidth={1.75} /> {state.is_peak_duel && state.finished
+                ? "撤回盲選重選"
                 : state.player_side !== "none"
-                ? "↩ 撤回我方上一手"
-                : "↩ 撤回上一手"}
+                ? "撤回我方上一手"
+                : "撤回上一手"}
             </button>
           )}
           {ser?.can_undo_game && (
