@@ -12,6 +12,7 @@ export default function Overview() {
   const [season, setSeason] = useState<string>("");
   const [data, setData] = useState<any>(null);
   const [err, setErr] = useState("");
+  const [retryKey, setRetryKey] = useState(0);
   const [favTeams, setFavTeams] = useState<string[]>(getFavTeams);
   const [favHeroes, setFavHeroes] = useState<string[]>(getFavHeroes);
 
@@ -21,11 +22,23 @@ export default function Overview() {
   }), []);
 
   useEffect(() => {
+    const ac = new AbortController();
     setData(null);
-    get(`/api/overview${season ? `?season=${season}` : ""}`).then(setData).catch(e => setErr(e.message));
-  }, [season]);
+    setErr("");
+    get(`/api/overview${season ? `?season=${season}` : ""}`, { signal: ac.signal })
+      .then((d) => { if (!ac.signal.aborted) setData(d); })
+      .catch((e) => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); });
+    return () => ac.abort();
+  }, [season, retryKey]);
 
-  if (err) return <div className="error-box">{err}</div>;
+  if (err) {
+    return (
+      <div className="error-box row-between" style={{ gap: 12 }}>
+        <span>{err}</span>
+        <button className="btn btn-sm" onClick={() => setRetryKey(k => k + 1)}>重試</button>
+      </div>
+    );
+  }
   if (!data) return <div className="loading"><span className="spinner" /></div>;
 
   const bluePct = (data.blue_winrate || 0) * 100;

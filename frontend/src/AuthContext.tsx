@@ -23,9 +23,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!token) { setUser(null); setLoading(false); return; }
     try {
       setUser(await get("/api/auth/me"));
-    } catch {
-      localStorage.removeItem("kpl_token");
-      setUser(null);
+    } catch (e: any) {
+      if (e?.status === 401 || e?.status === 403) {
+        localStorage.removeItem("kpl_token");
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }

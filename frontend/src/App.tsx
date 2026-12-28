@@ -6,7 +6,7 @@ import {
   LogIn, Settings, Sun, Moon, Search, Menu, Clock,
 } from "lucide-react";
 import { useAuth } from "./AuthContext";
-import { get } from "./api";
+import { get, subscribeWarming, type WarmingState } from "./api";
 import { HeroIcon, registerHeroMap } from "./HeroIcon";
 import { applyLang, getLang, toSimplified, toTraditional, type Lang } from "./locale";
 
@@ -215,17 +215,23 @@ export default function App() {
   const loc = useLocation();
   const { user } = useAuth();
   const [health, setHealth] = useState<any>(null);
-  const [warming, setWarming] = useState(false);
+  const [healthRetry, setHealthRetry] = useState(0);
+  const [warming, setWarming] = useState<WarmingState>({ active: false, elapsedSec: 0, attempts: 0 });
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
+  useEffect(() => subscribeWarming(setWarming), []);
+
   useEffect(() => {
-    const t = setTimeout(() => setWarming(true), 1200);
-    get("/api/health")
-      .then((h) => { clearTimeout(t); setWarming(false); setHealth(h); })
-      .catch(() => { clearTimeout(t); setWarming(false); setHealth({ ok: false }); });
-    return () => clearTimeout(t);
-  }, []);
+    const ac = new AbortController();
+    setHealth(null);
+    get("/api/health", { signal: ac.signal })
+      .then((h) => { if (!ac.signal.aborted) setHealth(h); })
+      .catch((e) => {
+        if (!ac.signal.aborted && e?.name !== "AbortError") setHealth({ ok: false });
+      });
+    return () => ac.abort();
+  }, [healthRetry]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -283,7 +289,10 @@ export default function App() {
           </div>
         ))}
         {health && !health.ok && (
-          <div className="small" style={{ color: "var(--red)", padding: "10px" }}>API 未連線</div>
+          <div className="small row-between" style={{ color: "var(--red)", padding: "10px", gap: 8 }}>
+            <span>API 未連線</span>
+            <button className="btn btn-sm btn-ghost" onClick={() => setHealthRetry(k => k + 1)}>重試</button>
+          </div>
         )}
       </aside>
 
@@ -297,9 +306,11 @@ export default function App() {
           <button className="btn btn-sm btn-ghost" style={{ whiteSpace: "nowrap", flexShrink: 0 }} onClick={() => setSearchOpen(true)} title="全站搜尋 (Ctrl+K)" aria-label="全站搜尋">
             <Search size={15} strokeWidth={1.75} /> <span className="small mute2 hide-sm">搜尋 Ctrl+K</span>
           </button>
-          {warming && !health && (
-            <span className="pill pill-amber small hide-sm" style={{ flexShrink: 0 }}>
-              <Clock size={12} strokeWidth={2} /> 喚醒 API 中…
+          {warming.active && (
+            <span className="pill pill-amber small" style={{ flexShrink: 0 }} aria-live="polite">
+              <Clock size={12} strokeWidth={2} />
+              <span className="wakeup-pill-full">喚醒 API 中…{warming.elapsedSec > 0 ? ` ${warming.elapsedSec}s` : ""}</span>
+              <span className="wakeup-pill-short">喚醒中{warming.elapsedSec > 0 ? ` ${warming.elapsedSec}s` : ""}</span>
             </span>
           )}
           {health?.games && (
@@ -313,6 +324,18 @@ export default function App() {
         </header>
         <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
         <main className="content">
+          {warming.active && (
+            <div className="wakeup-banner" role="status" aria-live="polite">
+              <span className="wakeup-banner-icon"><Clock size={16} strokeWidth={2} /></span>
+              <div className="wakeup-banner-text">
+                <b>正在喚醒雲端伺服器</b>
+                <span className="muted"> · 休眠後首次開啟約需 15–45 秒，系統會自動重試，無需手動重新整理。</span>
+              </div>
+              {warming.elapsedSec > 0 && (
+                <span className="wakeup-banner-meta">已等待 {warming.elapsedSec}s</span>
+              )}
+            </div>
+          )}
           <ErrorBoundary>
             <Routes>
             <Route path="/" element={<Overview />} />
