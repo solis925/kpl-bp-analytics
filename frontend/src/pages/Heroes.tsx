@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { get, fmtPct, fmtInt } from "../api";
+import { Download } from "lucide-react";
+import { get, getCached, fmtPct } from "../api";
 import { HeroIcon } from "../HeroIcon";
 import { toSimplified, toTraditional } from "../locale";
 import MinGamesInput from "../components/MinGamesInput";
-import { laneMetaOf } from "../components/TeamBadge";
+import { SeasonMultiSelect } from "../components/SeasonMultiSelect";
+import { KPL_LANES, laneMetaOf, normalizeLaneKey } from "../components/TeamBadge";
 
 const SORTS = [
   { k: "pick", label: "出場" }, { k: "ban", label: "Ban" },
@@ -13,31 +15,53 @@ const SORTS = [
 ];
 
 export default function Heroes() {
-  const [rows, setRows] = useState<any[]>([]);
-  const [meta, setMeta] = useState<any>(null);
+  const initialStats = getCached<any>("/api/heroes?sort=pick");
+  const [rows, setRows] = useState<any[]>(() => initialStats?.rows || []);
+  const [meta, setMeta] = useState<any>(() => getCached("/api/meta"));
   const [season, setSeason] = useState("");
   const [sort, setSort] = useState("pick");
+  const [lane, setLane] = useState("");
   const [q, setQ] = useState("");
   const [minPicks, setMinPicks] = useState(0);
-  const [stats, setStats] = useState<any>(null);
+  const [stats, setStats] = useState<any>(() => initialStats);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
-  useEffect(() => { get("/api/meta").then(setMeta).catch(() => {}); }, []);
   useEffect(() => {
-    setRows([]);
+    const ac = new AbortController();
+    get("/api/meta", { signal: ac.signal }).then(d => { if (!ac.signal.aborted) setMeta(d); }).catch(() => {});
+    return () => ac.abort();
+  }, []);
+  useEffect(() => {
+    const ac = new AbortController();
     const p = new URLSearchParams();
     if (season) p.set("season", season);
     p.set("sort", sort);
     if (minPicks) p.set("min_picks", String(minPicks));
-    get(`/api/heroes?${p}`).then((d) => { setRows(d.rows); setStats(d); }).catch(e => setErr(e.message));
+    const url = `/api/heroes?${p}`;
+    const cached = getCached<any>(url);
+    if (cached) {
+      setRows(cached.rows);
+      setStats(cached);
+    }
+    setErr("");
+    setBusy(!cached);
+    get(url, { signal: ac.signal })
+      .then((d) => { if (!ac.signal.aborted) { setRows(d.rows); setStats(d); } })
+      .catch(e => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); })
+      .finally(() => { if (!ac.signal.aborted) setBusy(false); });
+    return () => ac.abort();
   }, [season, sort, minPicks]);
 
   const shown = useMemo(() => {
     const kw = q.trim();
-    if (!kw) return rows;
-    const kws = [kw, toSimplified(kw), toTraditional(kw)];
-    return rows.filter(r => kws.some(k => r.hero.includes(k) || (r.lane || "").includes(k)));
-  }, [rows, q]);
+    return rows.filter(r => {
+      if (lane && normalizeLaneKey(r.lane) !== lane) return false;
+      if (!kw) return true;
+      const kws = [kw, toSimplified(kw), toTraditional(kw)];
+      return kws.some(k => r.hero.includes(k) || (r.lane || "").includes(k));
+    });
+  }, [rows, q, lane]);
 
   const maxPick = Math.max(1, ...shown.map(r => r.pick));
 
@@ -56,7 +80,7 @@ export default function Heroes() {
     const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `kpl_heroes${season ? "_" + season : ""}.csv`;
+    a.download = `kpl_heroes${season ? "_" + season.replace(/,/g, "-") : ""}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   };
@@ -72,21 +96,31 @@ export default function Heroes() {
         </div>
         <div className="row">
           <input placeholder="搜尋英雄 / 分路" value={q} onChange={e => setQ(e.target.value)} style={{ width: 170 }} />
-          <select value={season} onChange={e => setSeason(e.target.value)}>
-            <option value="">全部賽季</option>
-            {meta?.seasons?.map((s: any) => <option key={s.season_id} value={s.season_id}>{s.season_name || s.season_id}</option>)}
-          </select>
+          <SeasonMultiSelect seasons={meta?.seasons || []} value={season} onChange={setSeason} />
           <select value={sort} onChange={e => setSort(e.target.value)}>
             {SORTS.map(s => <option key={s.k} value={s.k}>排序：{s.label}</option>)}
           </select>
           <MinGamesInput value={minPicks} onChange={setMinPicks} presets={[0, 10, 30, 50]} min={0} />
-          <button className="btn btn-sm" onClick={exportCsv} disabled={!shown.length}>⬇ CSV</button>
+          <button className="btn btn-sm" onClick={exportCsv} disabled={!shown.length}>
+            <Download size={13} strokeWidth={1.75} /> CSV
+          </button>
         </div>
+      </div>
+
+      <div className="row" style={{ gap: 6, marginBottom: 12 }}>
+        <button type="button" className={`chip${lane === "" ? " sel" : ""}`} onClick={() => setLane("")}>
+          全部分路
+        </button>
+        {KPL_LANES.map(l => (
+          <button type="button" key={l.key} className={`chip${lane === l.key ? " sel" : ""}`} onClick={() => setLane(l.key)}>
+            {l.label}
+          </button>
+        ))}
       </div>
 
       {err && <div className="error-box">{err}</div>}
 
-      <div className="card card-tight">
+      <div className="card card-tight" aria-busy={busy} style={{ opacity: busy ? 0.65 : 1, transition: "opacity .16s ease" }}>
         <div className="table-wrap">
           <table>
             <thead>

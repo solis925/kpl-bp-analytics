@@ -1,16 +1,47 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="zh-Hans">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>KPL 數據平台 · 806 場實戰數據 + AI 參謀</title>
-    <meta name="description" content="王者榮耀 KPL 2026 全賽季 806 場實戰數據：英雄榜、戰隊分析、BP 回放、真實勝率模型、AI 參謀與 AI 對戰。" />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏆</text></svg>" />
-    <script src="./vendor/echarts.min.js"></script>
+    <title>KPL 数据平台 · 实战数据 + AI 参谋</title>
+    <meta name="description" content="王者荣耀 KPL 实战数据：英雄榜、战队分析、BP 回放、真实胜率模型、AI 参谋与 AI 对战。" />
+    <link rel="icon" type="image/png" sizes="64x64" href="%BASE_URL%favicon.png?v=j1" />
+    <link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%apple-touch-icon.png?v=j1" />
+    %API_PRECONNECT%
+    <script>
+      (function () {
+        if (typeof fetch !== "function") return;
+        var base = %API_BASE_JSON%;
+        var h = ((location.hash || "").replace(/^#/, "").split("?")[0] || "/");
+        var path = h === "/" ? "/api/overview"
+          : h === "/heroes" ? "/api/heroes?sort=pick"
+          : h === "/teams" ? "/api/teams"
+          : h === "/matches" ? "/api/matches?limit=30&offset=0"
+          : "";
+        if (!path) return;
+        var store = (window.__kplPrefetch = window.__kplPrefetch || {});
+        store[path] = fetch(base + path)
+          .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)); })
+          .catch(function () { delete store[path]; return null; });
+      })();
+    </script>
+    <script async src="%BASE_URL%vendor/echarts.min.js" onload="window.__kplEchartsReady=true;window.dispatchEvent(new Event('kpl-echarts-ready'))"></script>
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-    <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "afe1449cbe3f471c9a6a04fc9c25cfef"}'></script><!-- End Cloudflare Web Analytics -->
+    <!-- Cloudflare Web Analytics -->
+    <script>
+      (function () {
+        if (!/^https?:$/i.test(location.protocol)) return;
+        if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/i.test(location.hostname)) return;
+        var s = document.createElement("script");
+        s.type = "module";
+        s.src = "https://static.cloudflareinsights.com/beacon.min.js";
+        s.setAttribute("data-cf-beacon", '{"token": "afe1449cbe3f471c9a6a04fc9c25cfef"}');
+        document.body.appendChild(s);
+      })();
+    </script>
+    <!-- End Cloudflare Web Analytics -->
   </body>
 </html>

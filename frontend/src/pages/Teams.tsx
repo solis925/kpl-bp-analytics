@@ -1,20 +1,48 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { get, fmtPct, fmtNum, fmtInt } from "../api";
+import { Download, Trophy } from "lucide-react";
+import { get, getCached, fmtPct, fmtNum } from "../api";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
 import { downloadCsv } from "../favorites";
+import { TeamBadge } from "../components/TeamBadge";
+import { SeasonMultiSelect } from "../components/SeasonMultiSelect";
 
 export default function Teams() {
-  const [rows, setRows] = useState<any[]>([]);
-  const [meta, setMeta] = useState<any>(null);
+  const [rows, setRows] = useState<any[]>(() => getCached<any>("/api/teams")?.rows || []);
+  const [meta, setMeta] = useState<any>(() => getCached("/api/meta"));
   const [season, setSeason] = useState("");
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [sortKey, setSortKey] = useState<"elo" | "bo" | "winrate" | "games">("elo");
+  const [echartsReady, setEchartsReady] = useState<boolean>(
+    () => typeof window !== "undefined" && Boolean((window as any).echarts),
+  );
 
-  useEffect(() => { get("/api/meta").then(setMeta).catch(() => {}); }, []);
   useEffect(() => {
-    const q = season ? `?season=${encodeURIComponent(season)}` : "";
-    get(`/api/teams${q}`).then(d => setRows(d.rows)).catch(e => setErr(e.message));
+    if (echartsReady) return;
+    const onReady = () => setEchartsReady(true);
+    window.addEventListener("kpl-echarts-ready", onReady, { once: true });
+    if ((window as any).echarts) setEchartsReady(true);
+    return () => window.removeEventListener("kpl-echarts-ready", onReady);
+  }, [echartsReady]);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    get("/api/meta", { signal: ac.signal }).then(d => { if (!ac.signal.aborted) setMeta(d); }).catch(() => {});
+    return () => ac.abort();
+  }, []);
+  useEffect(() => {
+    const ac = new AbortController();
+    const url = `/api/teams${season ? `?season=${encodeURIComponent(season)}` : ""}`;
+    const cached = getCached<any>(url);
+    if (cached?.rows) setRows(cached.rows);
+    setErr("");
+    setBusy(!cached);
+    get(url, { signal: ac.signal })
+      .then(d => { if (!ac.signal.aborted) setRows(d.rows); })
+      .catch(e => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); })
+      .finally(() => { if (!ac.signal.aborted) setBusy(false); });
+    return () => ac.abort();
   }, [season]);
 
   const sorted = [...rows].sort((a, b) =>
@@ -36,17 +64,17 @@ export default function Teams() {
         borderRadius: [0, 3, 3, 0],
         color: (p: any) => {
           const v = p.value;
-          return v >= 1600 ? "#22b573" : v >= 1510 ? "#e5a93c" : v >= 1450 ? "#7c8ca3" : "#e04f67";
+          return v >= 1600 ? "#22b573" : v >= 1510 ? "#e5a93c" : v >= 1450 ? "#8694a8" : "#f04e64";
         },
       },
-      label: { show: true, position: "right", color: "#9fb0c7", fontSize: 11, formatter: (p: any) => p.value },
+      label: { show: true, position: "right", color: "#a6b2c2", fontSize: 11, formatter: (p: any) => p.value },
     }],
   };
 
   if (err) return <div className="error-box">{err}</div>;
 
   return (
-    <div>
+    <div aria-busy={busy} style={{ opacity: busy ? 0.72 : 1, transition: "opacity .16s ease" }}>
       <div className="row-between" style={{ marginBottom: 14 }}>
         <div>
           <h1 style={{ marginBottom: 2 }}>戰隊榜</h1>
@@ -55,12 +83,7 @@ export default function Teams() {
           </div>
         </div>
         <div className="row">
-          <select value={season} onChange={e => setSeason(e.target.value)}>
-            <option value="">全部賽季</option>
-            {meta?.seasons?.map((s: any) => (
-              <option key={s.season_id} value={s.season_id}>{s.season_name || s.season_id}</option>
-            ))}
-          </select>
+          <SeasonMultiSelect seasons={meta?.seasons || []} value={season} onChange={setSeason} />
           <select value={sortKey} onChange={e => setSortKey(e.target.value as any)}>
             <option value="elo">排序：Elo V2 實力</option>
             <option value="bo">排序：BO 大場勝率</option>
@@ -75,13 +98,15 @@ export default function Teams() {
               fmtPct(t.bo_winrate?.rate), t.games, t.wins, t.losses,
               fmtPct(t.winrate.rate), fmtPct(t.blue.winrate.rate), fmtPct(t.red.winrate.rate),
             ]),
-          )}>⬇ CSV</button>
+          )}>
+            <Download size={13} strokeWidth={1.75} /> CSV
+          </button>
         </div>
       </div>
 
       <div className="card">
         <h2>Elo V2 實力排名</h2>
-        <Chart option={eloOption} height={Math.max(320, sorted.length * 28)} />
+        <Chart key={echartsReady ? "elo-ec-1" : "elo-ec-0"} option={eloOption} height={Math.max(320, sorted.length * 28)} />
       </div>
 
       <div className="card card-tight">
@@ -101,10 +126,13 @@ export default function Teams() {
                 <tr key={t.team}>
                   <td className="num mute2">{i + 1}</td>
                   <td>
-                    <div className="row" style={{ gap: 6 }}>
-                      <Link to={`/teams/${encodeURIComponent(t.team)}`}><b>{t.team}</b></Link>
+                    <div className="row" style={{ gap: 8, flexWrap: "nowrap" }}>
+                      <TeamBadge team={t.team} size={26} />
+                      <Link to={`/teams/${encodeURIComponent(t.team)}`} style={{ whiteSpace: "nowrap" }}><b>{t.team}</b></Link>
                       {(t.championships || []).map((c: string) => (
-                        <span key={c} className="pill pill-amber" title={`${c} 冠軍`}>🏆 {c.replace("2026 KPL ", "")}冠軍</span>
+                        <span key={c} className="pill pill-amber" title={`${c} 冠軍`}>
+                          <Trophy size={11} strokeWidth={2} /> {c.replace("2026 KPL ", "")}冠軍
+                        </span>
                       ))}
                     </div>
                   </td>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { Routes, Route, NavLink, useLocation, useNavigate, Navigate } from "react-router-dom";
 import {
   LayoutDashboard, Swords, Shield, Calendar, FlaskConical, BarChart3, Scale,
@@ -6,27 +6,72 @@ import {
   LogIn, Settings, Sun, Moon, Search, Menu, Clock,
 } from "lucide-react";
 import { useAuth } from "./AuthContext";
-import { get, subscribeWarming, type WarmingState } from "./api";
+import { get, prefetch, subscribeWarming, type WarmingState } from "./api";
 import { HeroIcon, registerHeroMap } from "./HeroIcon";
+import { BrandLogo } from "./components/BrandLogo";
 import { applyLang, getLang, toSimplified, toTraditional, type Lang } from "./locale";
 
 import Overview from "./pages/Overview";
-import Heroes from "./pages/Heroes";
-import HeroDetail from "./pages/HeroDetail";
-import Teams from "./pages/Teams";
-import TeamDetail from "./pages/TeamDetail";
-import Matches from "./pages/Matches";
-import GameDetail from "./pages/GameDetail";
-import Analysis from "./pages/Analysis";
-import ResearchLab from "./pages/ResearchLab";
-import SidePredict from "./pages/SidePredict";
-import LineupPredict from "./pages/LineupPredict";
-import Advisor from "./pages/Advisor";
-import Battle from "./pages/Battle";
-import DraftSandbox from "./pages/DraftSandbox";
-import Login from "./pages/Login";
-import MyRecords from "./pages/MyRecords";
-import Feedback from "./pages/Feedback";
+
+function waitForEcharts(): Promise<void> {
+  if (typeof window === "undefined" || (window as any).echarts) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener("kpl-echarts-ready", done);
+      resolve();
+    };
+    const timer = setTimeout(done, 6000);
+    window.addEventListener("kpl-echarts-ready", done, { once: true });
+    if ((window as any).echarts) done();
+  });
+}
+
+function lazyWithCharts<T extends React.ComponentType<any>>(loader: () => Promise<{ default: T }>) {
+  return lazy(() => Promise.all([loader(), waitForEcharts()]).then(([mod]) => mod));
+}
+
+const loadHeroes = () => import("./pages/Heroes");
+const loadTeams = () => import("./pages/Teams");
+const loadMatches = () => import("./pages/Matches");
+const loadResearch = () => import("./pages/ResearchLab");
+const loadAnalysis = () => import("./pages/Analysis");
+const loadLineupPredict = () => import("./pages/LineupPredict");
+const loadSidePredict = () => import("./pages/SidePredict");
+const loadAdvisor = () => import("./pages/Advisor");
+const loadBattle = () => import("./pages/Battle");
+const loadDraft = () => import("./pages/DraftSandbox");
+
+const Heroes = lazy(loadHeroes);
+const HeroDetail = lazyWithCharts(() => import("./pages/HeroDetail"));
+const Teams = lazy(loadTeams);
+const TeamDetail = lazyWithCharts(() => import("./pages/TeamDetail"));
+const Matches = lazy(loadMatches);
+const GameDetail = lazyWithCharts(() => import("./pages/GameDetail"));
+const Analysis = lazyWithCharts(loadAnalysis);
+const ResearchLab = lazyWithCharts(loadResearch);
+const SidePredict = lazyWithCharts(loadSidePredict);
+const LineupPredict = lazyWithCharts(loadLineupPredict);
+const Advisor = lazyWithCharts(loadAdvisor);
+const Battle = lazyWithCharts(loadBattle);
+const DraftSandbox = lazyWithCharts(loadDraft);
+const Login = lazy(() => import("./pages/Login"));
+const MyRecords = lazyWithCharts(() => import("./pages/MyRecords"));
+const Feedback = lazy(() => import("./pages/Feedback"));
+
+const ROUTE_PREFETCH: Record<string, () => void> = {
+  "/": () => prefetch("/api/overview"),
+  "/heroes": () => { loadHeroes(); prefetch("/api/heroes?sort=pick"); prefetch("/api/meta"); },
+  "/teams": () => { loadTeams(); prefetch("/api/teams"); prefetch("/api/meta"); },
+  "/matches": () => { loadMatches(); prefetch("/api/matches?limit=30&offset=0"); prefetch("/api/meta"); },
+  "/research": () => { loadResearch(); prefetch("/api/meta"); },
+  "/analysis": () => { loadAnalysis(); prefetch("/api/meta"); },
+  "/lineup-predict": () => { loadLineupPredict(); prefetch("/api/meta"); },
+  "/side-predict": () => { loadSidePredict(); prefetch("/api/meta"); },
+  "/advisor": () => { loadAdvisor(); prefetch("/api/meta"); },
+  "/battle": () => { loadBattle(); prefetch("/api/meta"); },
+  "/draft": () => { loadDraft(); prefetch("/api/meta"); },
+};
 
 const NAV = [
   { group: "數據", items: [
@@ -78,7 +123,8 @@ function LangToggle() {
       className="btn btn-sm btn-ghost"
       onClick={() => setLang(l => (l === "zh-Hant" ? "zh-Hans" : "zh-Hant"))}
       title={lang === "zh-Hant" ? "切換為簡體中文" : "切换为繁体中文"}
-      style={{ minWidth: 44, justifyContent: "center", fontWeight: 650 }}
+      aria-label={lang === "zh-Hant" ? "切換為簡體中文" : "切换为繁体中文"}
+      style={{ minWidth: 38, justifyContent: "center", fontWeight: 650 }}
     >
       {lang === "zh-Hant" ? "繁" : "简"}
     </button>
@@ -185,7 +231,7 @@ function GlobalSearch({ open, onClose }: { open: boolean; onClose: () => void })
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="search-modal" onClick={e => e.stopPropagation()}>
+      <div className="search-modal" role="dialog" aria-modal="true" aria-label="全站搜尋" onClick={e => e.stopPropagation()}>
         <input autoFocus placeholder="搜尋英雄、戰隊…（Enter 跳轉 / Esc 關閉）"
                value={q} onChange={e => setQ(e.target.value)}
                onKeyDown={e => {
@@ -263,10 +309,10 @@ export default function App() {
       {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} />}
       <aside className={`sidebar${menuOpen ? " open" : ""}`}>
         <div className="brand">
-          <div className="brand-logo">K</div>
-          <div>
-            <div className="brand-text">KPL 數據平台</div>
-            <div className="brand-sub">806 場 · AI 參謀</div>
+          <BrandLogo size={46} />
+          <div className="brand-copy">
+            <div className="brand-text">數據分析平台</div>
+            <div className="brand-sub">{health?.games ? `${health.games} 場` : "KPL"} · AI 參謀</div>
           </div>
         </div>
         {NAV.map(g => (
@@ -279,8 +325,11 @@ export default function App() {
                 it.to === "/feedback" && loc.pathname !== "/feedback"
                   ? `/feedback?from=${encodeURIComponent(loc.pathname)}`
                   : it.to;
+              const onPrefetch = ROUTE_PREFETCH[it.to];
               return (
                 <NavLink key={it.to} to={targetTo} end={(it as any).end}
+                         onMouseEnter={onPrefetch}
+                         onFocus={onPrefetch}
                          className={({ isActive }) => "nav-item" + (isActive ? " active" : "")}>
                   <span className="nav-icon"><Icon size={16} strokeWidth={1.75} /></span>{label}
                 </NavLink>
@@ -309,8 +358,8 @@ export default function App() {
           {warming.active && (
             <span className="pill pill-amber small" style={{ flexShrink: 0 }} aria-live="polite">
               <Clock size={12} strokeWidth={2} />
-              <span className="wakeup-pill-full">喚醒 API 中…{warming.elapsedSec > 0 ? ` ${warming.elapsedSec}s` : ""}</span>
-              <span className="wakeup-pill-short">喚醒中{warming.elapsedSec > 0 ? ` ${warming.elapsedSec}s` : ""}</span>
+              <span className="wakeup-pill-full">載入中…{warming.elapsedSec > 0 ? ` ${warming.elapsedSec}s` : ""}</span>
+              <span className="wakeup-pill-short">載入中{warming.elapsedSec > 0 ? ` ${warming.elapsedSec}s` : ""}</span>
             </span>
           )}
           {health?.games && (
@@ -328,8 +377,8 @@ export default function App() {
             <div className="wakeup-banner" role="status" aria-live="polite">
               <span className="wakeup-banner-icon"><Clock size={16} strokeWidth={2} /></span>
               <div className="wakeup-banner-text">
-                <b>正在喚醒雲端伺服器</b>
-                <span className="muted"> · 休眠後首次開啟約需 15–45 秒，系統會自動重試，無需手動重新整理。</span>
+                <b>資料載入中</b>
+                <span className="muted"> · 首次開啟可能需要稍候片刻，系統會自動連線，無需重新整理。</span>
               </div>
               {warming.elapsedSec > 0 && (
                 <span className="wakeup-banner-meta">已等待 {warming.elapsedSec}s</span>
@@ -337,26 +386,28 @@ export default function App() {
             </div>
           )}
           <ErrorBoundary>
-            <Routes>
-            <Route path="/" element={<Overview />} />
-            <Route path="/heroes" element={<Heroes />} />
-            <Route path="/heroes/:name" element={<HeroDetail />} />
-            <Route path="/teams" element={<Teams />} />
-            <Route path="/teams/:name" element={<TeamDetail />} />
-            <Route path="/matches" element={<Matches />} />
-            <Route path="/matches/:id" element={<GameDetail />} />
-            <Route path="/research" element={<ResearchLab />} />
-            <Route path="/analysis" element={<Analysis />} />
-            <Route path="/lineup-predict" element={<LineupPredict />} />
-            <Route path="/side-predict" element={<SidePredict />} />
-            <Route path="/advisor" element={<Advisor />} />
-            <Route path="/battle" element={<Battle />} />
-            <Route path="/draft" element={<DraftSandbox />} />
-            <Route path="/feedback" element={<Feedback />} />
-            <Route path="/login" element={<Login />} />
-            <Route path="/records" element={<RequireAuth><MyRecords /></RequireAuth>} />
-            <Route path="*" element={<div className="empty">找不到頁面</div>} />
-            </Routes>
+            <Suspense fallback={<div className="loading"><span className="spinner" /></div>}>
+              <Routes>
+              <Route path="/" element={<Overview />} />
+              <Route path="/heroes" element={<Heroes />} />
+              <Route path="/heroes/:name" element={<HeroDetail />} />
+              <Route path="/teams" element={<Teams />} />
+              <Route path="/teams/:name" element={<TeamDetail />} />
+              <Route path="/matches" element={<Matches />} />
+              <Route path="/matches/:id" element={<GameDetail />} />
+              <Route path="/research" element={<ResearchLab />} />
+              <Route path="/analysis" element={<Analysis />} />
+              <Route path="/lineup-predict" element={<LineupPredict />} />
+              <Route path="/side-predict" element={<SidePredict />} />
+              <Route path="/advisor" element={<Advisor />} />
+              <Route path="/battle" element={<Battle />} />
+              <Route path="/draft" element={<DraftSandbox />} />
+              <Route path="/feedback" element={<Feedback />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/records" element={<RequireAuth><MyRecords /></RequireAuth>} />
+              <Route path="*" element={<div className="empty">找不到頁面</div>} />
+              </Routes>
+            </Suspense>
           </ErrorBoundary>
         </main>
       </div>

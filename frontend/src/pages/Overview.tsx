@@ -1,20 +1,33 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { BookOpen, Shield, Star } from "lucide-react";
+import { ArrowRight, BookOpen, Shield, Star } from "lucide-react";
 import { useAuth } from "../AuthContext";
-import { get, fmtPct, fmtInt, fmtDuration, fmtNum } from "../api";
+import { get, getCached, prefetch, fmtPct, fmtInt } from "../api";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
 import { getFavHeroes, getFavTeams, onFavChange } from "../favorites";
 import { HeroIcon } from "../HeroIcon";
+import { SeasonMultiSelect } from "../components/SeasonMultiSelect";
 
 export default function Overview() {
   const { user } = useAuth();
   const [season, setSeason] = useState<string>("");
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<any>(() => getCached("/api/overview"));
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [retryKey, setRetryKey] = useState(0);
   const [favTeams, setFavTeams] = useState<string[]>(getFavTeams);
   const [favHeroes, setFavHeroes] = useState<string[]>(getFavHeroes);
+  const [echartsReady, setEchartsReady] = useState<boolean>(
+    () => typeof window !== "undefined" && Boolean((window as any).echarts),
+  );
+
+  useEffect(() => {
+    if (echartsReady) return;
+    const onReady = () => setEchartsReady(true);
+    window.addEventListener("kpl-echarts-ready", onReady, { once: true });
+    if ((window as any).echarts) setEchartsReady(true);
+    return () => window.removeEventListener("kpl-echarts-ready", onReady);
+  }, [echartsReady]);
 
   useEffect(() => onFavChange(() => {
     setFavTeams(getFavTeams());
@@ -23,11 +36,21 @@ export default function Overview() {
 
   useEffect(() => {
     const ac = new AbortController();
-    setData(null);
+    const url = `/api/overview${season ? `?season=${encodeURIComponent(season)}` : ""}`;
+    const cached = getCached(url);
+    if (cached) setData(cached);
     setErr("");
-    get(`/api/overview${season ? `?season=${season}` : ""}`, { signal: ac.signal })
-      .then((d) => { if (!ac.signal.aborted) setData(d); })
-      .catch((e) => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); });
+    setBusy(!cached);
+    get(url, { signal: ac.signal })
+      .then((d) => {
+        if (ac.signal.aborted) return;
+        setData(d);
+        const ric = (window as any).requestIdleCallback;
+        if (typeof ric === "function") ric(() => prefetch("/api/meta"), { timeout: 1500 });
+        else setTimeout(() => prefetch("/api/meta"), 600);
+      })
+      .catch((e) => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); })
+      .finally(() => { if (!ac.signal.aborted) setBusy(false); });
     return () => ac.abort();
   }, [season, retryKey]);
 
@@ -42,6 +65,9 @@ export default function Overview() {
   if (!data) return <div className="loading"><span className="spinner" /></div>;
 
   const bluePct = (data.blue_winrate || 0) * 100;
+  const redPct = data.games ? ((data.red_wins ?? (data.games - (data.blue_wins || 0))) / data.games) * 100 : 0;
+  const maxTopPick = Math.max(1, ...(data.top_picked || []).map((h: any) => h.picks || 0));
+  const spotlight = (data.top_picked || []).slice(0, 5);
 
   const heroOption = {
     tooltip: { ...tooltipStyle, trigger: "axis" },
@@ -59,9 +85,9 @@ export default function Overview() {
           value: h.picks,
           itemStyle: {
             borderRadius: [4, 4, 0, 0],
-            color: h.winrate?.rate > 0.5 ? "#3b82f6" : "#4b5c78",
+            color: (h.winrate?.rate ?? 0) > 0.5 ? "#3b82f6" : "#64748b",
           },
-        })), barWidth: "56%", label: { show: true, position: "top", color: "#9aa6b8", fontSize: 11 },
+        })), barWidth: "56%", label: { show: true, position: "top", color: "#a6b2c2", fontSize: 11 },
         tooltip: {
           formatter: (p: any) => {
             const h = data.top_picked[p.dataIndex];
@@ -88,30 +114,23 @@ export default function Overview() {
       barWidth: "56%",
       itemStyle: {
         borderRadius: [4, 4, 0, 0],
-        color: "#e04f67",
+        color: "#f04e64",
       },
-      label: { show: true, position: "top", color: "#9aa6b8", fontSize: 11 },
+      label: { show: true, position: "top", color: "#a6b2c2", fontSize: 11 },
     }],
   };
 
   return (
-    <div>
+    <div aria-busy={busy} style={{ opacity: busy ? 0.72 : 1, transition: "opacity .16s ease" }}>
       <div className="row-between overview-header" style={{ marginBottom: 14 }}>
         <div style={{ minWidth: 0 }}>
-          <h1 style={{ marginBottom: 2 }}>KPL 2026 賽季數據總覽</h1>
+          <h1 style={{ marginBottom: 2 }}>KPL 賽季數據總覽</h1>
           <div className="muted small">
             {data.first_date} ~ {data.last_date} · {data.matches} 個 BO 系列 · {data.teams} 支戰隊
           </div>
         </div>
         <div className="row overview-actions">
-          <select className="overview-season-select" value={season} onChange={e => setSeason(e.target.value)}>
-            <option value="">全部賽季</option>
-            {data.seasons.map((s: any) => (
-              <option key={s.season_id} value={s.season_id}>
-                {s.season_name || s.season_id}（{s.games} 局 · {s.start_date}~{s.end_date}）
-              </option>
-            ))}
-          </select>
+          <SeasonMultiSelect seasons={data.seasons} value={season} onChange={setSeason} className="overview-season-select" />
           {user && (
             <Link
               to="/records"
@@ -140,27 +159,79 @@ export default function Overview() {
         </div>
       )}
 
-      <div className="grid g3 kpi-grid" style={{ marginBottom: 16 }}>
-        <div className="stat">
+      <div className="grid g4 kpi-grid" style={{ marginBottom: 16 }}>
+        <div className="stat stat-featured">
           <div className="stat-label">總局數</div>
           <div className="stat-value">{fmtInt(data.games)}</div>
-          <div className="stat-sub">{data.matches} 個 BO 系列</div>
+          <div className="stat-sub">{data.matches} 個 BO 系列 · {data.teams} 支戰隊</div>
         </div>
-        <div className="stat">
+        <div className="stat stat-blue">
           <div className="stat-label">藍方勝率</div>
-          <div className="stat-value" style={{ color: bluePct > 50 ? "var(--blue)" : "var(--red)" }}>
+          <div className="stat-value" style={{ color: "var(--blue)" }}>
             {fmtPct(data.blue_winrate)}
           </div>
           <div className="stat-sub">
-            95% CI {fmtPct(data.blue_ci[0])} ~ {fmtPct(data.blue_ci[1])}
+            {fmtInt(data.blue_wins)} 勝 · CI {fmtPct(data.blue_ci[0])}–{fmtPct(data.blue_ci[1])}
+          </div>
+        </div>
+        <div className="stat stat-red">
+          <div className="stat-label">紅方勝率</div>
+          <div className="stat-value" style={{ color: "var(--red)" }}>
+            {data.games ? `${redPct.toFixed(1)}%` : "—"}
+          </div>
+          <div className="winrate-bar" style={{ marginTop: 8, height: 5 }}>
+            <div className="b" style={{ width: `${bluePct}%` }} />
+            <div className="r" style={{ flex: 1 }} />
           </div>
         </div>
         <div className="stat">
-          <div className="stat-label">英雄 / Pick 總數</div>
+          <div className="stat-label">Pick / Ban 總量</div>
           <div className="stat-value">{fmtInt(data.picks)}</div>
           <div className="stat-sub">Ban {fmtInt(data.bans)} 次</div>
         </div>
       </div>
+
+      {spotlight.length > 0 && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="row-between" style={{ marginBottom: 12 }}>
+            <h2 style={{ marginBottom: 0 }}>版本焦點英雄</h2>
+            <Link to="/heroes" className="small" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              查看完整英雄榜 <ArrowRight size={13} strokeWidth={1.75} />
+            </Link>
+          </div>
+          <div className="spotlight-grid">
+            {spotlight.map((h: any, i: number) => {
+              const wr = h.winrate?.rate ?? 0;
+              return (
+                <Link
+                  key={h.hero_id ?? h.hero}
+                  to={`/heroes/${encodeURIComponent(h.hero)}`}
+                  className={`spotlight-card${i === 0 ? " rank-1" : ""}`}
+                >
+                  <div className="row-between" style={{ gap: 6, flexWrap: "nowrap" }}>
+                    <div className="row" style={{ gap: 9, flexWrap: "nowrap", minWidth: 0 }}>
+                      <HeroIcon id={h.hero_id} name={h.hero} size={38} />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="spotlight-rank">#{i + 1}</div>
+                        <div className="spotlight-name">{h.hero}</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="spotlight-meta">
+                    <span className="mute2">出場 {fmtInt(h.picks)}</span>
+                    <b style={{ color: wr >= 0.5 ? "var(--green)" : "var(--red)" }}>
+                      {fmtPct(h.winrate?.rate)}
+                    </b>
+                  </div>
+                  <div className="bar">
+                    <i style={{ width: `${(h.picks / maxTopPick) * 100}%`, background: i === 0 ? "var(--accent)" : wr >= 0.5 ? "var(--blue)" : "var(--tx-mute)" }} />
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="grid g2">
         <div className="card">
@@ -168,12 +239,12 @@ export default function Overview() {
           <div className="muted small" style={{ marginBottom: 8 }}>
             藍色 = 勝率 &gt; 50%，石板灰 = 低於 50%
           </div>
-          <Chart option={heroOption} height={300} />
+          <Chart key={echartsReady ? "hero-ec-1" : "hero-ec-0"} option={heroOption} height={300} />
         </div>
         <div className="card">
           <h2>最常被 Ban 英雄 Top 10</h2>
           <div className="muted small" style={{ marginBottom: 8 }}>Ban 率分母 = 該範圍內有 Ban 數據的 {data.ban_games ?? data.games} 局</div>
-          <Chart option={banOption} height={300} />
+          <Chart key={echartsReady ? "ban-ec-1" : "ban-ec-0"} option={banOption} height={300} />
         </div>
       </div>
 

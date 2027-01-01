@@ -1,10 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { Download, Flame, FlaskConical, GitBranch, Layers, Search, Swords, TrendingUp, X } from "lucide-react";
 import { get, post, fmtPct, confCN, confClass } from "../api";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
 import { downloadCsv } from "../favorites";
 import { HeroIcon } from "../HeroIcon";
+import { toSimplified, toTraditional } from "../locale";
 import MinGamesInput from "../components/MinGamesInput";
+import { SeasonMultiSelect } from "../components/SeasonMultiSelect";
 
 type Tab = "query" | "matchup" | "gameorder" | "bpresponse";
 const LANES = ["", "对抗路", "打野", "中路", "发育路", "游走"];
@@ -17,23 +20,37 @@ export default function ResearchLab() {
   });
   const [meta, setMeta] = useState<any>(null);
 
-  useEffect(() => { get("/api/meta").then(setMeta).catch(() => {}); }, []);
+  useEffect(() => {
+    const ac = new AbortController();
+    get("/api/meta", { signal: ac.signal }).then(d => { if (!ac.signal.aborted) setMeta(d); }).catch(() => {});
+    return () => ac.abort();
+  }, []);
 
   return (
     <div>
-      <h1 style={{ marginBottom: 4 }}>🔬 深度研究實驗室</h1>
+      <h1 style={{ marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}>
+        <FlaskConical size={22} strokeWidth={1.75} color="var(--accent)" />
+        <span>深度研究實驗室</span>
+      </h1>
       <div className="muted small" style={{ marginBottom: 14 }}>
         全庫賽果 / 陣容 / 20 手 BP 時序多維度切片：自由組合查詢、限位置同路對位 vs 全局克制、全局 BP 局次演化與 BP 反應鏈
       </div>
 
-      <div className="tabs">
+      <div className="tabs tabs-scroll">
         {([
-          ["query", "🔍 自由陣容/組合查詢"],
-          ["matchup", "⚔️ 限/不限位置對位"],
-          ["gameorder", "📈 全局BP局次演化"],
-          ["bpresponse", "🔗 BP 條件反應鏈"],
-        ] as [Tab, string][]).map(([k, label]) => (
-          <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{label}</div>
+          ["query", "自由陣容/組合查詢", Search],
+          ["matchup", "限/不限位置對位", Swords],
+          ["gameorder", "全局BP局次演化", TrendingUp],
+          ["bpresponse", "BP 條件反應鏈", GitBranch],
+        ] as [Tab, string, React.ComponentType<any>][]).map(([k, label, Icon]) => (
+          <div
+            key={k}
+            className={`tab ${tab === k ? "active" : ""}`}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            onClick={() => setTab(k)}
+          >
+            <Icon size={14} strokeWidth={1.75} /> {label}
+          </div>
         ))}
       </div>
 
@@ -63,8 +80,14 @@ function QueryLab({ meta }: { meta: any }) {
   const [res, setRes] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const reqGenRef = useRef(0);
+  const reqAbortRef = useRef<AbortController | null>(null);
 
   const run = async () => {
+    reqAbortRef.current?.abort();
+    const ac = new AbortController();
+    reqAbortRef.current = ac;
+    const myGen = ++reqGenRef.current;
     setBusy(true); setErr("");
     try {
       const r = await post("/api/research/query", {
@@ -79,16 +102,28 @@ function QueryLab({ meta }: { meta: any }) {
         game_idx_max: gMax ? +gMax : null,
         same_lane_only: sameLaneOnly,
         limit: 50,
-      });
-      setRes(r);
-    } catch (e: any) { setErr(e.message); }
-    finally { setBusy(false); }
+      }, { signal: ac.signal });
+      if (myGen === reqGenRef.current && !ac.signal.aborted) setRes(r);
+    } catch (e: any) {
+      if (myGen === reqGenRef.current && !ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "查詢失敗");
+    } finally {
+      if (myGen === reqGenRef.current) setBusy(false);
+    }
   };
 
-  useEffect(() => { run(); /* eslint-disable-next-line */ }, []);
+  useEffect(() => {
+    run();
+    return () => { reqAbortRef.current?.abort(); };
+    /* eslint-disable-next-line */
+  }, []);
 
   const heroes = meta?.heroes || [];
-  const filtered = q ? heroes.filter((h: any) => h.hero_name.includes(q) || (h.lane || "").includes(q)) : heroes;
+  const filtered = useMemo(() => {
+    const kw = q.trim();
+    if (!kw) return heroes;
+    const kws = Array.from(new Set([kw, toSimplified(kw), toTraditional(kw)]));
+    return heroes.filter((h: any) => kws.some(k => h.hero_name.includes(k) || (h.lane || "").includes(k)));
+  }, [heroes, q]);
 
   const addHero = (name: string) => {
     if (addTarget === "my") {
@@ -109,7 +144,8 @@ function QueryLab({ meta }: { meta: any }) {
             <div className="row" style={{ gap: 5, minHeight: 28 }}>
               {myHeroes.map(x => (
                 <span key={x.hero} className="chip pick-b" style={{ gap: 5 }} onClick={() => setMyHeroes(myHeroes.filter(y => y.hero !== x.hero))}>
-                  <HeroIcon name={x.hero} size={18} />{x.hero}{x.lane ? `(${x.lane})` : ""} ✕
+                  <HeroIcon name={x.hero} size={18} />{x.hero}{x.lane ? `(${x.lane})` : ""}
+                  <X size={12} strokeWidth={2} />
                 </span>
               ))}
               {!myHeroes.length && <span className="small mute2">未選</span>}
@@ -120,7 +156,8 @@ function QueryLab({ meta }: { meta: any }) {
             <div className="row" style={{ gap: 5, minHeight: 28 }}>
               {oppHeroes.map(x => (
                 <span key={x.hero} className="chip pick-r" style={{ gap: 5 }} onClick={() => setOppHeroes(oppHeroes.filter(y => y.hero !== x.hero))}>
-                  <HeroIcon name={x.hero} size={18} />{x.hero}{x.lane ? `(${x.lane})` : ""} ✕
+                  <HeroIcon name={x.hero} size={18} />{x.hero}{x.lane ? `(${x.lane})` : ""}
+                  <X size={12} strokeWidth={2} />
                 </span>
               ))}
               {!oppHeroes.length && <span className="small mute2">不限對手陣容</span>}
@@ -131,7 +168,8 @@ function QueryLab({ meta }: { meta: any }) {
             <div className="row" style={{ gap: 5, minHeight: 28 }}>
               {banned.map(h => (
                 <span key={h} className="chip ban sm" style={{ gap: 5 }} onClick={() => setBanned(banned.filter(x => x !== h))}>
-                  <HeroIcon name={h} size={18} ban />{h} ✕
+                  <HeroIcon name={h} size={18} ban />{h}
+                  <X size={12} strokeWidth={2} />
                 </span>
               ))}
               {!banned.length && <span className="small mute2">不限</span>}
@@ -171,10 +209,7 @@ function QueryLab({ meta }: { meta: any }) {
             <option value="B">只看我方在藍方</option>
             <option value="R">只看我方在紅方</option>
           </select>
-          <select value={season} onChange={e => setSeason(e.target.value)}>
-            <option value="">全部賽季</option>
-            {(meta?.seasons || []).map((s: any) => <option key={s.season_id} value={s.season_id}>{s.season_name || s.season_id}</option>)}
-          </select>
+          <SeasonMultiSelect seasons={meta?.seasons || []} value={season} onChange={setSeason} />
           <select value={stage} onChange={e => setStage(e.target.value)}>
             <option value="">全部階段</option>
             {(meta?.stages || []).map((s: any) => <option key={s.stage} value={s.stage}>{s.stage}</option>)}
@@ -191,8 +226,10 @@ function QueryLab({ meta }: { meta: any }) {
             <option value="">局次止（不限）</option>
             {[1, 2, 3, 4, 5, 6, 7].map(n => <option key={n} value={n}>至第 {n} 局止</option>)}
           </select>
-          <button className="btn btn-primary" disabled={busy} onClick={run}>{busy ? "查詢中…" : "🔍 執行查詢"}</button>
-          <button className="btn btn-sm" onClick={() => { setMyHeroes([]); setOppHeroes([]); setBanned([]); setTeam(""); setSide(""); setStage(""); setGMin(""); setGMax(""); setSameLaneOnly(false); }}>重置</button>
+          <button className="btn btn-primary" disabled={busy} onClick={run}>
+            <Search size={14} strokeWidth={1.75} /> {busy ? "查詢中…" : "執行查詢"}
+          </button>
+          <button className="btn btn-sm" onClick={() => { setMyHeroes([]); setOppHeroes([]); setBanned([]); setSeason(""); setTeam(""); setSide(""); setStage(""); setGMin(""); setGMax(""); setSameLaneOnly(false); }}>重置</button>
         </div>
         {err && <div className="error-box" style={{ marginTop: 10 }}>{err}</div>}
       </div>
@@ -349,11 +386,15 @@ function MatchupLab({ meta, initHero }: { meta: any; initHero: string }) {
 
   useEffect(() => {
     if (!hero) return;
+    const ac = new AbortController();
     const p = new URLSearchParams({ hero, mode, min_n: String(minN) });
     if (myLane) p.set("my_lane", myLane);
     if (mode === "cross_lane" && oppLane) p.set("opp_lane", oppLane);
     setErr("");
-    get(`/api/research/matchup?${p}`).then(setRes).catch(e => setErr(e.message));
+    get(`/api/research/matchup?${p}`, { signal: ac.signal })
+      .then(d => { if (!ac.signal.aborted) setRes(d); })
+      .catch(e => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); });
+    return () => ac.abort();
   }, [hero, mode, myLane, oppLane, minN]);
 
   const heroes = meta?.heroes || [];
@@ -416,7 +457,9 @@ function MatchupLab({ meta, initHero }: { meta: any; initHero: string }) {
               `kpl_matchup_${res.hero}_${mode}.csv`,
               ["英雄", "對手", "對手分路", "場次", "勝率", "收縮勝率"],
               (res.all_rows || []).map((r: any) => [res.hero, r.vs_name, r.vs_lane || "", r.n, fmtPct(r.rate), fmtPct(r.shrunk)]),
-            )}>⬇ CSV</button>
+            )}>
+              <Download size={13} strokeWidth={1.75} /> CSV
+            </button>
           )}
         </div>
         {err && <div className="error-box" style={{ marginTop: 10 }}>{err}</div>}
@@ -441,19 +484,28 @@ function MatchupLab({ meta, initHero }: { meta: any; initHero: string }) {
 /* ================================ 3. 全局 BP 局次演化 ================================ */
 function GameOrderLab({ meta }: { meta: any }) {
   const [data, setData] = useState<any>(null);
-  useEffect(() => { get("/api/research/game-order").then(setData).catch(() => {}); }, []);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    const ac = new AbortController();
+    setErr("");
+    get("/api/research/game-order", { signal: ac.signal })
+      .then(d => { if (!ac.signal.aborted) setData(d); })
+      .catch(e => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); });
+    return () => ac.abort();
+  }, []);
+  if (err) return <div className="error-box">{err}</div>;
   if (!data) return <div className="loading"><span className="spinner" /></div>;
 
   const roundOpt = {
     tooltip: { ...tooltipStyle, trigger: "axis" },
-    legend: { textStyle: { color: "#93a1b5" }, top: 0 },
+    legend: { textStyle: { color: "#a6b2c2" }, top: 0 },
     grid: { left: 10, right: 16, top: 32, bottom: 8, containLabel: true },
     xAxis: { type: "category", data: data.by_game_no.map((x: any) => `第 ${x.game_no} 局 (n=${x.games})`), ...darkAxis },
     yAxis: [
-      { type: "value", name: "藍方勝率", min: 0.3, max: 0.8, ...darkAxis, axisLabel: { color: "#93a1b5", formatter: (v: number) => `${Math.round(v * 100)}%` } },
+      { type: "value", name: "藍方勝率", min: 0.3, max: 0.8, ...darkAxis, axisLabel: { color: "#8694a8", formatter: (v: number) => `${Math.round(v * 100)}%` } },
     ],
     series: [
-      { name: "藍方勝率", type: "bar", data: data.by_game_no.map((x: any) => x.blue_winrate.rate), itemStyle: { color: "#3d7eff" }, barWidth: "45%" },
+      { name: "藍方勝率", type: "bar", data: data.by_game_no.map((x: any) => x.blue_winrate.rate), itemStyle: { color: "#3b82f6", borderRadius: [4, 4, 0, 0] }, barWidth: "45%" },
     ],
   };
 
@@ -465,7 +517,9 @@ function GameOrderLab({ meta }: { meta: any }) {
       </div>
       <div className="grid g2">
         <div className="card">
-          <h2>🃏 深局底牌英雄（G4–G7 佔比最高）</h2>
+          <h2 style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Layers size={16} strokeWidth={1.75} color="var(--accent)" /> 深局底牌英雄（G4–G7 佔比最高）
+          </h2>
           <div className="muted small" style={{ marginBottom: 8 }}>常被戰隊留作 BO5/BO7 後半段決勝局的秘密武器</div>
           <div className="table-wrap">
             <table>
@@ -488,7 +542,9 @@ function GameOrderLab({ meta }: { meta: any }) {
           </div>
         </div>
         <div className="card">
-          <h2>🔥 首發核心英雄（G1–G2 搶奪最兇）</h2>
+          <h2 style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <Flame size={16} strokeWidth={1.75} color="var(--red)" /> 首發核心英雄（G1–G2 搶奪最兇）
+          </h2>
           <div className="muted small" style={{ marginBottom: 8 }}>系列賽開局前兩局最常優先消耗的版本核心</div>
           <div className="table-wrap">
             <table>
@@ -520,10 +576,16 @@ function BpResponseLab({ meta }: { meta: any }) {
   const [hero, setHero] = useState("敖隐");
   const [trigger, setTrigger] = useState<"pick" | "ban">("pick");
   const [resp, setResp] = useState<any>(null);
+  const [err, setErr] = useState("");
 
   useEffect(() => {
     if (!hero) return;
-    get(`/api/research/bp-response?hero=${encodeURIComponent(hero)}&trigger=${trigger}`).then(setResp).catch(() => {});
+    const ac = new AbortController();
+    setErr("");
+    get(`/api/research/bp-response?hero=${encodeURIComponent(hero)}&trigger=${trigger}`, { signal: ac.signal })
+      .then(d => { if (!ac.signal.aborted) setResp(d); })
+      .catch(e => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); });
+    return () => ac.abort();
   }, [hero, trigger]);
 
   return (
@@ -531,7 +593,9 @@ function BpResponseLab({ meta }: { meta: any }) {
       <div className="card">
         <div className="row-between" style={{ marginBottom: 10 }}>
           <div>
-            <h2 style={{ marginBottom: 2 }}>🔗 BP 條件反應鏈（對手出招 → 我方最常回應）</h2>
+            <h2 style={{ marginBottom: 2, display: "flex", alignItems: "center", gap: 6 }}>
+              <GitBranch size={16} strokeWidth={1.75} color="var(--accent)" /> BP 條件反應鏈（對手出招 → 我方最常回應）
+            </h2>
             <div className="muted small">基於有 BP 時序的對局，查對手 Pick 或 Ban 指定英雄後，我方後續最常回應什麼</div>
           </div>
           <div className="row">
@@ -544,6 +608,7 @@ function BpResponseLab({ meta }: { meta: any }) {
             </select>
           </div>
         </div>
+        {err && <div className="error-box" style={{ marginTop: 8 }}>{err}</div>}
         {resp && (
           <div className="grid g2">
             <div>

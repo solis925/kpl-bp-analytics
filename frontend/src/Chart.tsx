@@ -20,8 +20,12 @@ function localizeOption(obj: any, lang: "zh-Hans" | "zh-Hant"): any {
   if (obj && typeof obj === "object") {
     const out: any = {};
     for (const [k, v] of Object.entries(obj)) {
-      // 保留 function (如 formatter) 與顏色/樣式鍵不做轉換
-      if (typeof v === "function" || k === "color" || k === "backgroundColor" || k === "borderColor" || k === "type") {
+      if (k === "formatter" && typeof v === "function") {
+        out[k] = (...args: any[]) => {
+          const res = (v as any)(...args);
+          return typeof res === "string" ? conv(res) : res;
+        };
+      } else if (typeof v === "function" || k === "color" || k === "backgroundColor" || k === "borderColor" || k === "type" || k === "fontFamily" || k === "borderType" || k === "position") {
         out[k] = v;
       } else {
         out[k] = localizeOption(v, lang);
@@ -33,34 +37,73 @@ function localizeOption(obj: any, lang: "zh-Hans" | "zh-Hant"): any {
 }
 
 function adaptTheme(option: any, light: boolean): any {
-  if (!light || !option) return option;
+  if (!option) return option;
+  if (!light) return option;
   const fixAxis = (ax: any) => {
     if (!ax) return ax;
     if (Array.isArray(ax)) return ax.map(fixAxis);
     return {
       ...ax,
-      axisLine: { ...(ax.axisLine || {}), lineStyle: { color: "#cbd5e1" } },
-      axisLabel: { ...(ax.axisLabel || {}), color: "#475569" },
-      nameTextStyle: { ...(ax.nameTextStyle || {}), color: "#475569" },
-      splitLine: ax.splitLine?.show === false ? ax.splitLine : { lineStyle: { color: "rgba(148,163,184,.35)" } },
+      axisLine: { ...(ax.axisLine || {}), lineStyle: { color: "#cbd3de" } },
+      axisLabel: { ...(ax.axisLabel || {}), color: "#56657a" },
+      nameTextStyle: { ...(ax.nameTextStyle || {}), color: "#56657a" },
+      splitLine: ax.splitLine?.show === false
+        ? ax.splitLine
+        : { lineStyle: { color: "rgba(100,116,139,.22)", type: "dashed" } },
+    };
+  };
+  const fixSeries = (ser: any) => {
+    if (!Array.isArray(ser)) return ser;
+    return ser.map((s: any) => {
+      if (!s || typeof s !== "object") return s;
+      const next: any = { ...s };
+      if (s.label?.color) {
+        next.label = { ...s.label, color: "#435063" };
+      }
+      if (s.type === "heatmap" && s.emphasis?.itemStyle?.borderColor === "#fff") {
+        next.emphasis = { ...s.emphasis, itemStyle: { ...s.emphasis.itemStyle, borderColor: "#121821" } };
+      }
+      return next;
+    });
+  };
+  const fixVisualMap = (vm: any) => {
+    if (!vm) return vm;
+    return {
+      ...vm,
+      textStyle: { ...(vm.textStyle || {}), color: "#435063" },
+      inRange: vm.inRange?.color
+        ? {
+            ...vm.inRange,
+            color: vm.inRange.color.map((c: string) =>
+              c === "#3a4353" || c === "#1a212c" ? "#e2e6ec" : c
+            ),
+          }
+        : vm.inRange,
     };
   };
   return {
     ...option,
     xAxis: fixAxis(option.xAxis),
     yAxis: fixAxis(option.yAxis),
+    series: fixSeries(option.series),
+    visualMap: fixVisualMap(option.visualMap),
     tooltip: option.tooltip
-      ? { ...option.tooltip, backgroundColor: "#ffffff", borderColor: "#cbd5e1", textStyle: { color: "#16202e", fontSize: 12 } }
+      ? {
+          ...option.tooltip,
+          backgroundColor: "#ffffff",
+          borderColor: "#cbd3de",
+          textStyle: { color: "#121821", fontSize: 12 },
+        }
       : option.tooltip,
     legend: option.legend
-      ? { ...option.legend, textStyle: { ...(option.legend.textStyle || {}), color: "#475569" } }
+      ? { ...option.legend, textStyle: { ...(option.legend.textStyle || {}), color: "#435063" } }
       : option.legend,
     radar: option.radar
       ? {
           ...option.radar,
-          axisName: { ...(option.radar.axisName || {}), color: "#475569" },
-          splitLine: { lineStyle: { color: "rgba(148,163,184,.45)" } },
-          axisLine: { lineStyle: { color: "rgba(148,163,184,.45)" } },
+          axisName: { ...(option.radar.axisName || {}), color: "#435063" },
+          splitLine: { lineStyle: { color: "rgba(100,116,139,.32)" } },
+          axisLine: { lineStyle: { color: "rgba(100,116,139,.32)" } },
         }
       : option.radar,
   };
@@ -79,6 +122,15 @@ export default function Chart({
   const inst = useRef<any>(null);
   const [light, setLight] = useState(isLightTheme);
   const [simp, setSimp] = useState(isSimplifiedLang);
+  const [ecReady, setEcReady] = useState(() => typeof window !== "undefined" && Boolean((window as any).echarts));
+
+  useEffect(() => {
+    if (ecReady) return;
+    const onReady = () => setEcReady(true);
+    window.addEventListener("kpl-echarts-ready", onReady, { once: true });
+    if ((window as any).echarts) setEcReady(true);
+    return () => window.removeEventListener("kpl-echarts-ready", onReady);
+  }, [ecReady]);
 
   useEffect(() => {
     const obs = new MutationObserver(() => {
@@ -90,7 +142,7 @@ export default function Chart({
   }, []);
 
   useEffect(() => {
-    if (!ref.current) return;
+    if (!ref.current || !ecReady) return;
     const ec = (window as any).echarts;
     if (!ec) return;
     if (!inst.current) {
@@ -98,24 +150,33 @@ export default function Chart({
     }
     const themed = adaptTheme(option, light);
     inst.current.setOption(localizeOption(themed, simp ? "zh-Hans" : "zh-Hant"), true);
-    requestAnimationFrame(() => inst.current?.resize());
+    const raf = requestAnimationFrame(() => inst.current?.resize());
+    inst.current.off("click");
     if (onClick) {
-      inst.current.off("click");
       inst.current.on("click", onClick);
     }
-  }, [option, onClick, light, simp]);
+    return () => cancelAnimationFrame(raf);
+  }, [option, onClick, light, simp, ecReady]);
 
   useEffect(() => {
-    const onResize = () => inst.current?.resize();
-    window.addEventListener("resize", onResize);
+    let rafId = 0;
+    const scheduleResize = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        inst.current?.resize();
+      });
+    };
+    window.addEventListener("resize", scheduleResize);
     let ro: ResizeObserver | null = null;
     if (ref.current && typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(() => inst.current?.resize());
+      ro = new ResizeObserver(scheduleResize);
       ro.observe(ref.current);
     }
     return () => {
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", scheduleResize);
       ro?.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
       inst.current?.dispose();
       inst.current = null;
     };

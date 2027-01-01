@@ -75,7 +75,7 @@ export default function Feedback() {
           </div>
         </div>
       ) : (
-        <form className="card stack" onSubmit={submit} style={{ gap: 14 }}>
+        <form className="card stack" onSubmit={submit} style={{ gap: 14, borderTop: "2px solid var(--accent)" }}>
           {err && <div className="error-box" style={{ marginBottom: 0 }}>{err}</div>}
           <div>
             <div className="small mute2" style={{ marginBottom: 8 }}>意見類型</div>

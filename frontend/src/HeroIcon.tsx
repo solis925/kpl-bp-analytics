@@ -74,7 +74,7 @@ export function HeroIcon({
         alt={label}
         width={size}
         height={size}
-        decoding="async"
+        decoding="sync"
         onError={() => setBroken(true)}
         className={`hero-icon${ban ? " ban" : ""}${className ? ` ${className}` : ""}`}
         style={{ width: size, height: size, borderRadius: radius }}

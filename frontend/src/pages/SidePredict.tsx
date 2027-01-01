@@ -1,16 +1,34 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { Gamepad2, ArrowRight } from "lucide-react";
-import { get, post, fmtPct } from "../api";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { ArrowRight, Dices, Download, Gamepad2, RotateCcw, Search, X } from "lucide-react";
+import { get, post } from "../api";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
 import { downloadCsv } from "../favorites";
 import { HeroIcon } from "../HeroIcon";
+import { toSimplified, toTraditional } from "../locale";
+import { TeamBadge } from "../components/TeamBadge";
+import { SideFlipCompare, SideTendencySpotlights } from "../components/SidePredictInsights";
+import RosterPicker, { toApiPlayers, useRosters, useTeamRosterState } from "../components/RosterPicker";
+import "../components/bpBroadcast.css";
 
 export default function SidePredict() {
+  const [sp] = useSearchParams();
   const [meta, setMeta] = useState<any>(null);
   const [table, setTable] = useState<any>(null);
-  const [loserTeam, setLoserTeam] = useState("KPL");
-  const [winnerTeam, setWinnerTeam] = useState("KPL");
+  const { rosters } = useRosters();
+  const {
+    blueTeam, setBlueTeam,
+    redTeam, setRedTeam,
+    rosterEnabled, setRosterEnabled,
+    bluePlayers: loserPlayers, setBluePlayers: setLoserPlayers,
+    redPlayers: winnerPlayers, setRedPlayers: setWinnerPlayers,
+  } = useTeamRosterState(
+    rosters,
+    sp.get("loser") && sp.get("loser") !== "KPL" ? sp.get("loser")! : "",
+    sp.get("winner") && sp.get("winner") !== "KPL" ? sp.get("winner")! : "",
+  );
+  const loserTeam = blueTeam || "KPL";
+  const winnerTeam = redTeam || "KPL";
   const [prevSide, setPrevSide] = useState<"red" | "blue">("red");
   const [loserScore, setLoserScore] = useState(0);
   const [winnerScore, setWinnerScore] = useState(1);
@@ -19,39 +37,115 @@ export default function SidePredict() {
   const [addTo, setAddTo] = useState<"loser" | "winner">("loser");
   const [q, setQ] = useState("");
   const [res, setRes] = useState<any>(null);
+  const [altRes, setAltRes] = useState<any>(null);
+  const [sampleInfo, setSampleInfo] = useState<{
+    gameId: string; label: string; actualNextSide?: "blue" | "red";
+  } | null>(null);
+  const [sampling, setSampling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const reqGenRef = useRef(0);
 
   useEffect(() => {
-    get("/api/meta").then(setMeta).catch(() => {});
-    get("/api/predict/loser-side/teams").then(setTable).catch(e => setErr(e.message));
+    const ac = new AbortController();
+    get("/api/meta", { signal: ac.signal }).then(d => { if (!ac.signal.aborted) setMeta(d); }).catch(() => {});
+    get("/api/predict/loser-side/teams", { signal: ac.signal })
+      .then(d => { if (!ac.signal.aborted) setTable(d); })
+      .catch(e => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); });
+    return () => ac.abort();
   }, []);
 
   const runPredict = async (
     lt = loserTeam, wt = winnerTeam, ps = prevSide,
     lu = loserUsed, wu = winnerUsed, ls = loserScore, ws = winnerScore,
+    lp = loserPlayers, wp = winnerPlayers, useRoster = rosterEnabled,
   ) => {
+    const myGen = ++reqGenRef.current;
     setBusy(true); setErr("");
+    const oppSide: "red" | "blue" = ps === "red" ? "blue" : "red";
+    const lpPayload = useRoster ? toApiPlayers(lp) : null;
+    const wpPayload = useRoster ? toApiPlayers(wp) : null;
+    const playerFields = {
+      ...(lpPayload ? { loser_players: lpPayload } : {}),
+      ...(wpPayload ? { winner_players: wpPayload } : {}),
+    };
     try {
-      const r = await post("/api/predict/loser-side", {
-        loser_team: lt, winner_team: wt, prev_side: ps,
-        loser_used: lu, winner_used: wu,
-        loser_score: ls, winner_score: ws,
-      });
-      setRes(r);
-    } catch (e: any) { setErr(e.message); }
-    finally { setBusy(false); }
+      const [primary, secondary] = await Promise.all([
+        post("/api/predict/loser-side", {
+          loser_team: lt, winner_team: wt, prev_side: ps,
+          loser_used: lu, winner_used: wu,
+          loser_score: ls, winner_score: ws,
+          ...playerFields,
+        }),
+        post("/api/predict/loser-side", {
+          loser_team: lt, winner_team: wt, prev_side: oppSide,
+          loser_used: lu, winner_used: wu,
+          loser_score: ls, winner_score: ws,
+          ...playerFields,
+        }).catch(() => null),
+      ]);
+      if (myGen === reqGenRef.current) { setRes(primary); setAltRes(secondary); }
+    } catch (e: any) {
+      if (myGen === reqGenRef.current) setErr(e.message);
+    } finally {
+      if (myGen === reqGenRef.current) setBusy(false);
+    }
   };
 
+  const loadRandomSeriesSample = async () => {
+    setSampling(true); setErr("");
+    try {
+      const gRes = await get("/api/games?limit=150");
+      const list: any[] = gRes?.games || [];
+      const midGames = list.filter(g => (g.idx ?? 0) >= 1 && (g.idx ?? 0) <= 4 && g.winner_side);
+      const pool = midGames.length ? midGames : list.filter(g => g.winner_side);
+      if (!pool.length) return;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      const ctx = await get(`/api/games/${encodeURIComponent(pick.id)}/series-context`);
+      const loser = ctx.winner_side === "B" ? ctx.red_team : ctx.blue_team;
+      const winner = ctx.winner_side === "B" ? ctx.blue_team : ctx.red_team;
+      const ps: "red" | "blue" = ctx.winner_side === "B" ? "red" : "blue";
+      const nextGame = list.find(g => g.match_id === ctx.match_id && g.idx === (pick.idx ?? 0) + 1);
+      const actualNextSide: "blue" | "red" | undefined = nextGame
+        ? (nextGame.blue_team === loser ? "blue" : nextGame.red_team === loser ? "red" : undefined)
+        : undefined;
+      setBlueTeam(loser && loser !== "KPL" ? loser : "");
+      setRedTeam(winner && winner !== "KPL" ? winner : "");
+      setPrevSide(ps);
+      setLoserScore(Math.min(3, ctx.score_after_by_team?.[loser] ?? 0));
+      setWinnerScore(Math.max(1, Math.min(3, ctx.score_after_by_team?.[winner] ?? 1)));
+      setLoserUsed(ctx.after_used_by_team?.[loser]?.names || []);
+      setWinnerUsed(ctx.after_used_by_team?.[winner]?.names || []);
+      setSampleInfo({
+        gameId: ctx.game_id,
+        label: `${ctx.date} 第 ${ctx.game_no} 局結束後 · ${loser}（敗）vs ${winner}（勝）`,
+        actualNextSide,
+      });
+    } catch (e: any) {
+      setErr(e?.message || "載入系列賽範例失敗");
+    } finally {
+      setSampling(false);
+    }
+  };
+
+  const loserUsedKey = loserUsed.join(",");
+  const winnerUsedKey = winnerUsed.join(",");
+  const loserPlayersKey = loserPlayers.join(",");
+  const winnerPlayersKey = winnerPlayers.join(",");
   useEffect(() => {
     runPredict();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loserTeam, winnerTeam, prevSide, loserScore, winnerScore, loserUsed.length, winnerUsed.length]);
+  }, [loserTeam, winnerTeam, prevSide, loserScore, winnerScore, loserUsedKey, winnerUsedKey, rosterEnabled, loserPlayersKey, winnerPlayersKey]);
 
   const heroes = meta?.heroes || [];
   const filteredHeroes = useMemo(() => {
     const used = new Set(addTo === "loser" ? loserUsed : winnerUsed);
-    return heroes.filter((h: any) => !used.has(h.hero_name) && (!q || h.hero_name.includes(q) || (h.lane || "").includes(q)));
+    const nq = q.trim();
+    const kws = nq ? Array.from(new Set([nq, toSimplified(nq), toTraditional(nq)])) : [];
+    return heroes.filter((h: any) =>
+      !used.has(h.hero_name) &&
+      (!nq || kws.some(k => h.hero_name.includes(k) || (h.lane || "").includes(k)))
+    );
   }, [heroes, addTo, loserUsed, winnerUsed, q]);
 
   const addHero = (name: string) => {
@@ -106,34 +200,81 @@ export default function SidePredict() {
 
       {err && <div className="error-box">{err}</div>}
 
+      <SideTendencySpotlights
+        rows={rows}
+        onPickTeam={(team, side) => {
+          setBlueTeam(team && team !== "KPL" ? team : "");
+          setPrevSide(side);
+          setSampleInfo(null);
+        }}
+      />
+
       <div className="grid g2">
         <div className="card">
-          <h2>互動選邊預測器</h2>
+          <div className="row-between" style={{ marginBottom: 10 }}>
+            <h2 style={{ marginBottom: 0 }}>互動選邊預測器</h2>
+            <button className="btn btn-sm" onClick={loadRandomSeriesSample} disabled={sampling}>
+              <Dices size={13} strokeWidth={1.75} /> {sampling ? "載入中…" : "抽一場 KPL 系列賽實測"}
+            </button>
+          </div>
+          {sampleInfo && (
+            <div className="wr-history-strip" style={{ marginBottom: 10, justifyContent: "space-between" }}>
+              <span className="small">
+                <b>實戰範例：</b>{sampleInfo.label}
+                {" · "}
+                <Link to={`/matches/${sampleInfo.gameId}`}>查看該局</Link>
+              </span>
+              {sampleInfo.actualNextSide && (
+                <span className={`pill ${sampleInfo.actualNextSide === "blue" ? "pill-blue" : "pill-red"}`}>
+                  真實下局敗方選{sampleInfo.actualNextSide === "blue" ? "藍" : "紅"}
+                </span>
+              )}
+            </div>
+          )}
           <div className="stack">
             <div className="grid g2">
               <div>
-                <div className="small mute2" style={{ marginBottom: 4 }}>敗方戰隊（擁有選邊權）</div>
-                <select className="w100" value={loserTeam} onChange={e => setLoserTeam(e.target.value)}>
+                <div className="small mute2" style={{ marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
+                  <TeamBadge team={loserTeam} side="B" size={18} /> 敗方戰隊（擁有選邊權）
+                </div>
+                <select className="w100" value={loserTeam} onChange={e => setBlueTeam(e.target.value === "KPL" ? "" : e.target.value)}>
                   <option value="KPL">KPL 聯盟平均（不指定戰隊）</option>
                   {(meta?.teams || []).map((t: string) => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
               <div>
-                <div className="small mute2" style={{ marginBottom: 4 }}>勝方戰隊（僅作對手池參考）</div>
-                <select className="w100" value={winnerTeam} onChange={e => setWinnerTeam(e.target.value)}>
+                <div className="small mute2" style={{ marginBottom: 4, display: "flex", alignItems: "center", gap: 6 }}>
+                  <TeamBadge team={winnerTeam} side="R" size={18} /> 勝方戰隊（僅作對手池參考）
+                </div>
+                <select className="w100" value={winnerTeam} onChange={e => setRedTeam(e.target.value === "KPL" ? "" : e.target.value)}>
                   <option value="KPL">不指定對手</option>
                   {(meta?.teams || []).map((t: string) => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
             </div>
 
+            <RosterPicker
+              rosters={rosters}
+              blueTeam={blueTeam}
+              redTeam={redTeam}
+              bluePlayers={loserPlayers}
+              redPlayers={winnerPlayers}
+              onBluePlayersChange={setLoserPlayers}
+              onRedPlayersChange={setWinnerPlayers}
+              enabled={rosterEnabled}
+              onEnabledChange={setRosterEnabled}
+              title="首發 5 人選手因素（敗方 / 勝方）"
+              subtitle="選戰隊自動帶入最新 5 路首發，可隨時調整或清空"
+              disabled={busy}
+            />
+
             <div>
               <div className="small mute2" style={{ marginBottom: 4 }}>敗方上一局所執邊</div>
               <div className="row">
                 <button className={`btn btn-sm ${prevSide === "red" ? "btn-primary" : ""}`}
-                        onClick={() => setPrevSide("red")}>🔴 上局輸在紅方</button>
+                        onClick={() => setPrevSide("red")}><span className="bp-dot-r" /> 上局輸在紅方</button>
                 <button className={`btn btn-sm ${prevSide === "blue" ? "btn-primary" : ""}`}
-                        onClick={() => setPrevSide("blue")}>🔵 上局輸在藍方</button>
+                        onClick={() => setPrevSide("blue")}><span className="bp-dot-b" /> 上局輸在藍方</button>
               </div>
             </div>
 
@@ -169,7 +310,7 @@ export default function SidePredict() {
               <div className="row" style={{ gap: 5, minHeight: 26, marginTop: 4 }}>
                 {loserUsed.map(h => (
                   <span key={h} className="chip pick-b sm" style={{ gap: 5 }} onClick={() => setLoserUsed(loserUsed.filter(x => x !== h))}>
-                    <HeroIcon name={h} size={18} />{h} ✕
+                    <HeroIcon name={h} size={18} />{h} <X size={11} strokeWidth={2} />
                   </span>
                 ))}
                 {!loserUsed.length && <span className="small mute2">無（例如第 1 局結束前）</span>}
@@ -180,7 +321,7 @@ export default function SidePredict() {
               <div className="row" style={{ gap: 5, minHeight: 26, marginTop: 4 }}>
                 {winnerUsed.map(h => (
                   <span key={h} className="chip pick-r sm" style={{ gap: 5 }} onClick={() => setWinnerUsed(winnerUsed.filter(x => x !== h))}>
-                    <HeroIcon name={h} size={18} />{h} ✕
+                    <HeroIcon name={h} size={18} />{h} <X size={11} strokeWidth={2} />
                   </span>
                 ))}
                 {!winnerUsed.length && <span className="small mute2">無</span>}
@@ -191,8 +332,13 @@ export default function SidePredict() {
                 <option value="loser">點英雄 → 加到敗方已用</option>
                 <option value="winner">點英雄 → 加到勝方已用</option>
               </select>
-              <input placeholder="搜尋英雄加入…" value={q} onChange={e => setQ(e.target.value)} style={{ width: 140 }} />
-              <button className="btn btn-sm" onClick={() => { setLoserUsed([]); setWinnerUsed([]); }}>清空已用池</button>
+              <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+                <Search size={12} strokeWidth={1.75} style={{ position: "absolute", left: 8, color: "var(--tx-mute)", pointerEvents: "none" }} />
+                <input placeholder="搜尋英雄加入…" value={q} onChange={e => setQ(e.target.value)} style={{ width: 146, paddingLeft: 26 }} />
+              </div>
+              <button className="btn btn-sm" onClick={() => { setLoserUsed([]); setWinnerUsed([]); }}>
+                <RotateCcw size={13} strokeWidth={1.75} /> 清空已用池
+              </button>
             </div>
             <div className="row" style={{ gap: 5, maxHeight: 135, overflowY: "auto" }}>
               {filteredHeroes.slice(0, 60).map((h: any) => (
@@ -205,28 +351,62 @@ export default function SidePredict() {
         </div>
 
         <div className="card">
-          <h2>預測結果</h2>
-          {busy && !res && <div className="loading"><span className="spinner" /></div>}
+          <div className="row-between" style={{ marginBottom: 10 }}>
+            <h2 style={{ marginBottom: 0 }}>預測結果</h2>
+            {busy && res && (
+              <span className="small mute2" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <span className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} /> 計算中…
+              </span>
+            )}
+          </div>
+          {busy && !res && (
+            <div className="loading" style={{ padding: "28px 16px", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+              <span className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} />
+              <span className="small">計算中…</span>
+            </div>
+          )}
           {res && (
             <div className="stack">
-              <div className="stat">
-                <div className="stat-label">{res.loser_team}（上局{res.prev_side === "red" ? "輸紅" : "輸藍"}）下一局選邊</div>
-                <div className="stat-value" style={{ fontSize: 28, color: res.pick === "blue" ? "var(--blue)" : "var(--red)" }}>
-                  {res.pick === "blue" ? "🔵 預測選藍方" : "🔴 預測選紅方"}
+              <div className="clash-meter">
+                <div className="row-between">
+                  <span className="stat-label">{res.loser_team}（上局{res.prev_side === "red" ? "輸紅" : "輸藍"}）下一局選邊</span>
+                  <span className={`pill ${res.pick === "blue" ? "pill-blue" : "pill-red"}`}>
+                    {res.pick === "blue" ? "預測選藍方" : "預測選紅方"}
+                  </span>
                 </div>
-                <div className="row-between small" style={{ marginTop: 8 }}>
-                  <b style={{ color: "var(--blue)" }}>藍方 {res.blue_prob.toFixed(1)}%</b>
-                  <b style={{ color: "var(--red)" }}>紅方 {res.red_prob.toFixed(1)}%</b>
+                <div className="clash-meter-nums">
+                  <div>
+                    <div className="small" style={{ color: "var(--blue)", fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}>
+                      <span className="bp-dot-b" /> 藍方傾向
+                    </div>
+                    <div className="clash-meter-val" style={{ color: "var(--blue)" }}>{res.blue_prob.toFixed(1)}%</div>
+                  </div>
+                  <span className="clash-meter-diff">
+                    差值 {res.blue_prob >= res.red_prob ? "藍 +" : "紅 +"}{Math.abs(res.blue_prob - res.red_prob).toFixed(1)}pp
+                  </span>
+                  <div style={{ textAlign: "right" }}>
+                    <div className="small" style={{ color: "var(--red)", fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 5 }}>
+                      紅方傾向 <span className="bp-dot-r" />
+                    </div>
+                    <div className="clash-meter-val" style={{ color: "var(--red)" }}>{res.red_prob.toFixed(1)}%</div>
+                  </div>
                 </div>
-                <div className="winrate-bar" style={{ marginTop: 4, height: 10 }}>
+                <div className="clash-meter-track">
                   <div className="b" style={{ width: `${res.blue_prob}%` }} />
-                  <div className="r" style={{ flex: 1 }} />
+                  <div className="r" />
                 </div>
               </div>
 
-              <div className="small" style={{ padding: "10px 12px", background: "var(--bg-soft)", borderRadius: 10, borderLeft: "3px solid var(--accent)" }}>
+              <div className="small" style={{ padding: "10px 12px", background: "var(--bg-soft)", borderRadius: 8, borderLeft: "3px solid var(--accent)" }}>
                 <b>推理依據：</b>{res.reason}
               </div>
+
+              <SideFlipCompare
+                redRes={prevSide === "red" ? res : altRes}
+                blueRes={prevSide === "blue" ? res : altRes}
+                activePrevSide={prevSide}
+                onSelectPrevSide={setPrevSide}
+              />
 
               <h3>實戰局勢參考</h3>
               <div className="table-wrap">
@@ -254,6 +434,29 @@ export default function SidePredict() {
                       <td className="num mono">{res.factors.loser_score ?? 0} : {res.factors.winner_score ?? 0}</td>
                       <td className="small mute2">敗方對勝方大場落後差 {(res.factors.score_diff ?? 0)}</td>
                     </tr>
+                    {res.player_context && (() => {
+                      const pc = res.player_context;
+                      const lElo = pc.loser_elo ?? pc.loser_avg_elo ?? pc.blue_elo;
+                      const wElo = pc.winner_elo ?? pc.winner_avg_elo ?? pc.red_elo;
+                      const diffVal =
+                        typeof lElo === "number" && typeof wElo === "number"
+                          ? lElo - wElo
+                          : (typeof pc.elo_diff === "number" ? pc.elo_diff * 400 : null);
+                      return (
+                        <tr>
+                          <td>雙方首發實力對比</td>
+                          <td className="num mono">
+                            {typeof lElo === "number" ? Math.round(lElo) : "—"} : {typeof wElo === "number" ? Math.round(wElo) : "—"}
+                            {typeof diffVal === "number" && (
+                              <span className="small mute2"> ({diffVal >= 0 ? "+" : ""}{Math.round(diffVal)})</span>
+                            )}
+                          </td>
+                          <td className="small mute2">
+                            {pc.note || "首發 Player-Elo 參考（選邊機率維持實證穩定基線）"}
+                          </td>
+                        </tr>
+                      );
+                    })()}
                   </tbody>
                 </table>
               </div>
@@ -262,10 +465,19 @@ export default function SidePredict() {
         </div>
       </div>
 
+      {!table && !err && (
+        <div className="card">
+          <div className="loading" style={{ padding: "28px 16px", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+            <span className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} />
+            <span className="small">載入圖表中…</span>
+          </div>
+        </div>
+      )}
+
       {rows.length > 0 && (
         <>
           <div className="card">
-            <h2>KPL 18 支戰隊敗方選邊傾向對比</h2>
+            <h2>KPL {rows.length} 支戰隊敗方選邊傾向對比</h2>
             <div className="muted small" style={{ marginBottom: 8 }}>
               對比各隊在「輸紅後」與「輸藍後」的下一局選藍機率（50% 以上傾向選藍方）
             </div>
@@ -275,7 +487,7 @@ export default function SidePredict() {
           <div className="card card-tight">
             <div className="row-between" style={{ padding: "4px 4px 10px" }}>
               <h2 style={{ marginBottom: 0 }}>戰隊敗方選邊統計總表</h2>
-              <button className="btn btn-sm" onClick={exportCsv}>⬇ CSV</button>
+              <button className="btn btn-sm" onClick={exportCsv}><Download size={13} strokeWidth={1.75} /> CSV</button>
             </div>
             <div className="table-wrap">
               <table>

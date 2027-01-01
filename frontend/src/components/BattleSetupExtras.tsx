@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { ArrowRight, Lock, Search, Tv, X } from "lucide-react";
 import { get } from "../api";
 import { HeroIcon } from "../HeroIcon";
 import { toSimplified } from "../locale";
-import { KPL_LANES, normalizeLaneKey } from "./TeamBadge";
+import { KPL_LANES, LaneIcon, normalizeLaneKey } from "./TeamBadge";
 
 export interface KplLaunchOptions {
   replayGameId: string;
@@ -55,9 +56,11 @@ export default function BattleSetupExtras({
       setCtx(null);
       return;
     }
-    get(`/api/games/${replayGameId}/series-context`)
-      .then(setCtx)
-      .catch(() => setCtx(null));
+    let cancelled = false;
+    get(`/api/games/${encodeURIComponent(replayGameId)}/series-context`)
+      .then(d => { if (!cancelled) setCtx(d); })
+      .catch(() => { if (!cancelled) setCtx(null); });
+    return () => { cancelled = true; };
   }, [replayGameId]);
 
   const heroNameMap = useMemo(() => {
@@ -111,11 +114,17 @@ export default function BattleSetupExtras({
           className={`btn btn-sm ${showPool || totalCustom > 0 ? "btn-primary" : ""}`}
           onClick={() => setShowPool(v => !v)}
         >
-          🔒 自訂殘餘池（藍已用 {blueUsedIds.length} / 紅已用 {redUsedIds.length}）
+          <Lock size={13} strokeWidth={1.75} />
+          自訂殘餘池（藍 {blueUsedIds.length} / 紅 {redUsedIds.length}）
         </button>
 
-        <select value={replayGameId} onChange={e => setReplayGameId(e.target.value)} style={{ minWidth: 260, maxWidth: "100%" }}>
-          <option value="">📺 從 KPL 對局接續（帶入全局已用池）…</option>
+        <select
+          value={replayGameId}
+          onChange={e => setReplayGameId(e.target.value)}
+          style={{ flex: "1 1 220px", minWidth: 0, maxWidth: "100%" }}
+          aria-label="從 KPL 對局接續"
+        >
+          <option value="">從 KPL 對局接續（帶入全局已用池）…</option>
           {recentGames.map((g: any) => (
             <option key={g.id} value={g.id}>
               {g.date} 第 {(g.idx ?? 0) + 1} 局 · {g.blue_team} vs {g.red_team}
@@ -125,7 +134,7 @@ export default function BattleSetupExtras({
 
         {replayGameId && (
           <>
-            <select value={replayStop} onChange={e => setReplayStop(+e.target.value)}>
+            <select value={replayStop} onChange={e => setReplayStop(+e.target.value)} style={{ flex: "0 1 220px", minWidth: 0, maxWidth: "100%" }}>
               <option value={0}>重打此局第 1 手（僅帶前面已用池）</option>
               <option value={4}>一輪 Ban 後（第 5 手前接手）</option>
               <option value={10}>一輪 Pick 後（第 11 手前接手）</option>
@@ -142,7 +151,7 @@ export default function BattleSetupExtras({
             </button>
             {ctx && !ctx.series_finished_after && (
               <>
-                <select value={nextBlueTeam} onChange={e => setNextBlueTeam(e.target.value)}>
+                <select value={nextBlueTeam} onChange={e => setNextBlueTeam(e.target.value)} style={{ flex: "0 1 220px", minWidth: 0, maxWidth: "100%" }}>
                   <option value="">下局藍方：由敗方選邊模型決定</option>
                   <option value={ctx.blue_team}>下局藍方：{ctx.blue_team}</option>
                   <option value={ctx.red_team}>下局藍方：{ctx.red_team}</option>
@@ -160,7 +169,7 @@ export default function BattleSetupExtras({
                     })
                   }
                 >
-                  延續開第 {ctx.game_no + 1} 局 →
+                  延續開第 {ctx.game_no + 1} 局 <ArrowRight size={13} strokeWidth={1.75} />
                 </button>
               </>
             )}
@@ -172,11 +181,12 @@ export default function BattleSetupExtras({
       {ctx && (
         <div style={{ padding: "8px 10px", background: "var(--bg-soft)", borderRadius: 8, border: "1px solid var(--bd)" }}>
           <div className="row-between" style={{ gap: 8, marginBottom: 4 }}>
-            <span className="small">
-              <b>📺 {ctx.date} {ctx.stage || ""} 第 {ctx.game_no}/{ctx.total_games} 局</b>：
+            <span className="small" style={{ display: "inline-flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
+              <Tv size={13} strokeWidth={1.75} style={{ color: "var(--accent)", flex: "0 0 auto" }} />
+              <b>{ctx.date} {ctx.stage || ""} 第 {ctx.game_no}/{ctx.total_games} 局</b>：
               {ctx.blue_team}（開局前已鎖 {ctx.before_blue_used_ids.length} 隻）vs {ctx.red_team}（開局前已鎖 {ctx.before_red_used_ids.length} 隻）
-              · 開局前比數 <b>{ctx.score_blue_before}:{ctx.score_red_before}</b>
-              {ctx.series_finished_after && <span className="pill pill-amber" style={{ marginLeft: 6 }}>此戰完賽即分出系列賽勝負</span>}
+              · 開局前比數 <b className="mono">{ctx.score_blue_before}:{ctx.score_red_before}</b>
+              {ctx.series_finished_after && <span className="pill pill-amber" style={{ marginLeft: 4 }}>此戰完賽即分出系列賽勝負</span>}
             </span>
             <div className="row" style={{ gap: 6 }}>
               {ctx.before_blue_used_ids.length + ctx.before_red_used_ids.length > 0 && (
@@ -205,17 +215,17 @@ export default function BattleSetupExtras({
             <div className="row" style={{ gap: 6 }}>
               <button
                 type="button"
-                className={`chip sm ${editSide === "B" ? "sel" : ""}`}
+                className={`chip sm ${editSide === "B" ? "pick-b sel" : ""}`}
                 onClick={() => setEditSide("B")}
               >
-                🔵 編輯藍方已用 ({blueUsedIds.length})
+                <span className="bp-dot-b" /> 編輯藍方已用 ({blueUsedIds.length})
               </button>
               <button
                 type="button"
-                className={`chip sm ${editSide === "R" ? "sel" : ""}`}
+                className={`chip sm ${editSide === "R" ? "pick-r sel" : ""}`}
                 onClick={() => setEditSide("R")}
               >
-                🔴 編輯紅方已用 ({redUsedIds.length})
+                <span className="bp-dot-r" /> 編輯紅方已用 ({redUsedIds.length})
               </button>
               <span className="small mute2">設定後按「{launchButtonLabel}」即以殘餘英雄池開打</span>
             </div>
@@ -248,7 +258,8 @@ export default function BattleSetupExtras({
                 onClick={() => toggleUsed(hid)}
               >
                 <HeroIcon id={hid} name={heroNameMap[hid] || ""} size={18} />
-                {heroNameMap[hid] || hid} ✕
+                {heroNameMap[hid] || hid}
+                <X size={11} strokeWidth={2} />
               </span>
             ))}
             {(editSide === "B" ? blueUsedIds : redUsedIds).length === 0 && (
@@ -257,16 +268,19 @@ export default function BattleSetupExtras({
           </div>
 
           <div className="row" style={{ gap: 5, marginBottom: 8 }}>
-            <input
-              placeholder="搜尋英雄…"
-              value={q}
-              onChange={e => setQ(e.target.value)}
-              style={{ width: 130, padding: "4px 8px", fontSize: 12 }}
-            />
+            <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+              <Search size={12} strokeWidth={1.75} style={{ position: "absolute", left: 7, color: "var(--tx-mute)", pointerEvents: "none" }} />
+              <input
+                placeholder="搜尋英雄…"
+                value={q}
+                onChange={e => setQ(e.target.value)}
+                style={{ width: 136, padding: "4px 8px 4px 24px", fontSize: 12 }}
+              />
+            </div>
             <span className={`chip sm ${lane === "" ? "sel" : ""}`} onClick={() => setLane("")}>全部</span>
             {KPL_LANES.map(ln => (
-              <span key={ln.key} className={`chip sm ${lane === ln.key ? "sel" : ""}`} onClick={() => setLane(ln.key)}>
-                {ln.icon} {ln.short}
+              <span key={ln.key} className={`chip sm ${lane === ln.key ? "sel" : ""}`} style={{ gap: 4 }} onClick={() => setLane(ln.key)}>
+                <LaneIcon lane={ln.key} size={12} /> {ln.short}
               </span>
             ))}
           </div>

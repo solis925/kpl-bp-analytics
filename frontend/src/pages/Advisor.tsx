@@ -1,9 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { MessageSquare, FileText, Swords, SearchCheck } from "lucide-react";
-import { post, get, apiUrl, fmtPct, fmtNum } from "../api";
-import { HeroIcon } from "../HeroIcon";
+import {
+  ArrowLeftRight, Check, Copy, Download, FileText, MessageSquare, SearchCheck, Swords,
+} from "lucide-react";
+import { post, get, apiUrl } from "../api";
 import { toSimplified, toTraditional } from "../locale";
+import AdvisorBpWorkbench from "../components/AdvisorBpWorkbench";
+import RosterPicker, { EMPTY_ROSTER, getTeamDefaultRoster, toApiPlayers, useRosters, useTeamRosterState } from "../components/RosterPicker";
+import {
+  buildPrematchBrief, buildReviewBrief, copyTextSafely, downloadMarkdownFile,
+} from "../utils/tacticalBrief";
 
 type Msg = { id: number; role: "user" | "bot"; text: string; tool?: string; done?: boolean };
 
@@ -16,33 +22,63 @@ const SCENARIOS = [
 
 export default function Advisor() {
   const [sp] = useSearchParams();
-  const [scenario, setScenario] = useState(() => (sp.get("review") ? "review" : "ask"));
+  const [scenario, setScenario] = useState(() => {
+    if (sp.get("review")) return "review";
+    const t = sp.get("tab");
+    if (t && ["ask", "report", "bp", "review"].includes(t)) return t;
+    if (sp.get("blue") || sp.get("red")) return "bp";
+    if (sp.get("a") || sp.get("b")) return "report";
+    return "ask";
+  });
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [meta, setMeta] = useState<any>(null);
   const [teams, setTeams] = useState<string[]>([]);
-  const [ta, setTa] = useState("");
-  const [tb, setTb] = useState("");
+  const { rosters } = useRosters();
+  const {
+    blueTeam: ta, setBlueTeam: setTa, setBlueTeamRaw: setTaRaw,
+    redTeam: tb, setRedTeam: setTb, setRedTeamRaw: setTbRaw,
+    rosterEnabled, setRosterEnabled, setRosterEnabledRaw, manualOffRef,
+    bluePlayers: playersA, setBluePlayers: setPlayersA,
+    redPlayers: playersB, setRedPlayers: setPlayersB,
+    swapTeamRosters,
+  } = useTeamRosterState(rosters, sp.get("a") || "", sp.get("b") || "");
   const [blueSide, setBlueSide] = useState<"A" | "B">("A");
   const [reportRes, setReportRes] = useState<any>(null);
+  const [reportCopied, setReportCopied] = useState(false);
 
   const [games, setGames] = useState<any[]>([]);
   const [gameId, setGameId] = useState(sp.get("review") || "");
   const [reviewRes, setReviewRes] = useState<any>(null);
 
-  const [blue, setBlue] = useState("");
-  const [red, setRed] = useState("");
-  const [side, setSide] = useState("B");
-  const [bpRes, setBpRes] = useState<any>(null);
+  const initialBlue = useMemo(
+    () => (sp.get("blue") || "").split(/[,，\s]+/).filter(Boolean).slice(0, 5),
+    [sp],
+  );
+  const initialRed = useMemo(
+    () => (sp.get("red") || "").split(/[,，\s]+/).filter(Boolean).slice(0, 5),
+    [sp],
+  );
+  const initialSide: "B" | "R" = sp.get("side") === "R" ? "R" : "B";
 
   const msgIdRef = useRef(1);
   const endRef = useRef<HTMLDivElement>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const reportGenRef = useRef(0);
+  const reportAbortRef = useRef<AbortController | null>(null);
+  const lastAutoReportSigRef = useRef("");
 
   useEffect(() => {
-    get("/api/meta").then(m => { setMeta(m); setTeams(m.teams || []); }).catch(() => {});
-    get("/api/games?limit=150").then(d => setGames(d.games || [])).catch(() => {});
+    const ac = new AbortController();
+    get("/api/meta", { signal: ac.signal }).then(m => { if (!ac.signal.aborted) { setMeta(m); setTeams(m.teams || []); } }).catch(() => {});
+    get("/api/games?limit=150", { signal: ac.signal }).then(d => { if (!ac.signal.aborted) setGames(d.games || []); }).catch(() => {});
+    return () => {
+      ac.abort();
+      streamAbortRef.current?.abort();
+      reportAbortRef.current?.abort();
+    };
   }, []);
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs]);
@@ -71,6 +107,9 @@ export default function Advisor() {
   const askStream = async (overrideQ?: string) => {
     const q = (overrideQ ?? input).trim();
     if (!q || busy) return;
+    streamAbortRef.current?.abort();
+    const ac = new AbortController();
+    streamAbortRef.current = ac;
     setBusy(true); setErr("");
     const userId = msgIdRef.current++;
     const botId = msgIdRef.current++;
@@ -83,6 +122,7 @@ export default function Advisor() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: q }),
+        signal: ac.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       if (!res.body) throw new Error("no stream");
@@ -118,30 +158,64 @@ export default function Advisor() {
       }
       setMsgs(x => x.map(m => m.id === botId ? { ...m, done: true } : m));
     } catch (e: any) {
+      if (ac.signal.aborted || e?.name === "AbortError") return;
       setMsgs(x => x.map(m => m.id === botId ? { ...m, text: "發生錯誤：" + e.message, done: true } : m));
-    } finally { setBusy(false); }
+    } finally {
+      if (streamAbortRef.current === ac) streamAbortRef.current = null;
+      if (!ac.signal.aborted) setBusy(false);
+    }
   };
 
-  const runReport = async () => {
-    if (!ta || !tb) return;
+  const runReport = async (
+    a = ta, b = tb, bs = blueSide,
+    pa = playersA, pb = playersB, useRoster = rosterEnabled,
+  ) => {
+    if (!a || !b || a === b) return;
+    reportAbortRef.current?.abort();
+    const ac = new AbortController();
+    reportAbortRef.current = ac;
+    const myGen = ++reportGenRef.current;
     setBusy(true); setErr("");
+    const paPayload = useRoster ? toApiPlayers(pa) : null;
+    const pbPayload = useRoster ? toApiPlayers(pb) : null;
+    const blueP = bs === "A" ? paPayload : pbPayload;
+    const redP = bs === "A" ? pbPayload : paPayload;
     try {
-      setReportRes(await post("/api/advisor/report", { team_a: ta, team_b: tb, blue_side: blueSide }));
-    } catch (e: any) { setErr(e.message); }
-    finally { setBusy(false); }
+      const r = await post("/api/advisor/report", {
+        team_a: a,
+        team_b: b,
+        blue_side: bs,
+        ...(blueP ? { blue_players: blueP } : {}),
+        ...(redP ? { red_players: redP } : {}),
+      }, { signal: ac.signal });
+      if (myGen === reportGenRef.current && !ac.signal.aborted) setReportRes(r);
+    } catch (e: any) {
+      if (myGen === reportGenRef.current && !ac.signal.aborted && e?.name !== "AbortError") setErr(e.message);
+    } finally {
+      if (reportAbortRef.current === ac) reportAbortRef.current = null;
+      if (myGen === reportGenRef.current && !ac.signal.aborted) setBusy(false);
+    }
   };
 
-  const runBp = async () => {
-    setBusy(true); setErr("");
-    try {
-      setBpRes(await post("/api/advisor/bp", {
-        blue: blue.split(/[,，\s]+/).filter(Boolean),
-        red: red.split(/[,，\s]+/).filter(Boolean),
-        side,
-      }));
-    } catch (e: any) { setErr(e.message); }
-    finally { setBusy(false); }
-  };
+  useEffect(() => {
+    const a = sp.get("a") || "";
+    const b = sp.get("b") || "";
+    if (!a || !b || a === b) return;
+    const pa = rosters ? getTeamDefaultRoster(rosters, a) : [...EMPTY_ROSTER];
+    const pb = rosters ? getTeamDefaultRoster(rosters, b) : [...EMPTY_ROSTER];
+    const useR = !manualOffRef.current && (pa.some(Boolean) || pb.some(Boolean));
+    const sig = `${a}|${b}|${rosters ? "1" : "0"}|${useR ? "1" : "0"}`;
+    if (lastAutoReportSigRef.current === sig) return;
+    lastAutoReportSigRef.current = sig;
+    setTaRaw(a);
+    setTbRaw(b);
+    setPlayersA(pa);
+    setPlayersB(pb);
+    setRosterEnabledRaw(useR);
+    setBlueSide("A");
+    runReport(a, b, "A", pa, pb, useR);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sp, rosters]);
 
   return (
     <div>
@@ -182,12 +256,18 @@ export default function Advisor() {
             {msgs.map(m => (
               <div key={m.id} style={{ marginBottom: 14, display: "flex", justifyContent: m.role === "user" ? "flex-end" : "flex-start" }}>
                 <div style={{
-                  maxWidth: "78%", padding: "10px 14px", borderRadius: 12,
-                  background: m.role === "user" ? "color-mix(in srgb, var(--accent) 18%, transparent)" : "var(--bg-soft)",
-                  border: "1px solid var(--bd)", whiteSpace: "pre-wrap", fontSize: 13.5,
+                  maxWidth: "82%", padding: "10px 14px", borderRadius: 10,
+                  background: m.role === "user" ? "color-mix(in srgb, var(--accent) 14%, var(--bg-soft))" : "var(--bg-soft)",
+                  border: m.role === "user" ? "1px solid color-mix(in srgb, var(--accent) 34%, var(--bd))" : "1px solid var(--bd)",
+                  whiteSpace: "pre-wrap", fontSize: 13.5, lineHeight: 1.55,
                 }}>
                   {m.tool && <div className="small mute2" style={{ marginBottom: 4 }}>工具：{m.tool}</div>}
-                  {m.text || (!m.done ? <span className="spinner" /> : "（無內容）")}
+                  {m.text || (!m.done ? (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <span className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} />
+                      <span className="small mute2">思考中…</span>
+                    </span>
+                  ) : "（無內容）")}
                 </div>
               </div>
             ))}
@@ -208,7 +288,19 @@ export default function Advisor() {
       {scenario === "report" && (
         <div className="grid g2">
           <div className="card">
-            <h2>賽前分析報告</h2>
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <h2 style={{ marginBottom: 0 }}>賽前分析報告</h2>
+              <button className="btn btn-sm" disabled={!ta && !tb} onClick={() => {
+                const nextA = tb; const nextB = ta;
+                const nextPa = [...playersB]; const nextPb = [...playersA];
+                swapTeamRosters();
+                if (reportRes && nextA && nextB && nextA !== nextB) {
+                  runReport(nextA, nextB, blueSide, nextPa, nextPb, rosterEnabled);
+                }
+              }}>
+                <ArrowLeftRight size={13} strokeWidth={1.75} /> 互換兩隊
+              </button>
+            </div>
             <div className="stack">
               <select value={ta} onChange={e => setTa(e.target.value)}>
                 <option value="">選擇戰隊 A…</option>
@@ -222,13 +314,43 @@ export default function Advisor() {
                 <option value="A">藍方 = 戰隊 A（{ta || "未選"}）</option>
                 <option value="B">藍方 = 戰隊 B（{tb || "未選"}）</option>
               </select>
-              <button className="btn btn-primary" disabled={busy || !ta || !tb || ta === tb} onClick={runReport}>
+              <RosterPicker
+                rosters={rosters}
+                blueTeam={blueSide === "A" ? ta : tb}
+                redTeam={blueSide === "A" ? tb : ta}
+                bluePlayers={blueSide === "A" ? playersA : playersB}
+                redPlayers={blueSide === "A" ? playersB : playersA}
+                onBluePlayersChange={blueSide === "A" ? setPlayersA : setPlayersB}
+                onRedPlayersChange={blueSide === "A" ? setPlayersB : setPlayersA}
+                enabled={rosterEnabled}
+                onEnabledChange={setRosterEnabled}
+                title="首發 5 人選手（賽前報告）"
+                subtitle="選戰隊自動帶入最新 5 路首發，可隨時替換或清空"
+                disabled={busy}
+              />
+              <button className="btn btn-primary" disabled={busy || !ta || !tb || ta === tb} onClick={() => runReport()}>
                 {busy ? "生成中…" : "生成報告"}
               </button>
             </div>
           </div>
           <div className="card">
-            <h2>報告輸出</h2>
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <h2 style={{ marginBottom: 0 }}>報告輸出</h2>
+              {reportRes && (
+                <div className="row" style={{ gap: 6 }}>
+                  <button className="btn btn-sm" onClick={async () => {
+                    const ok = await copyTextSafely(buildPrematchBrief(ta, tb, blueSide, reportRes));
+                    if (ok) { setReportCopied(true); setTimeout(() => setReportCopied(false), 1800); }
+                  }}>
+                    {reportCopied ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.75} />}
+                    {reportCopied ? "已複製" : "複製簡報"}
+                  </button>
+                  <button className="btn btn-sm" onClick={() => downloadMarkdownFile(`kpl_prematch_${ta}_vs_${tb}.md`, buildPrematchBrief(ta, tb, blueSide, reportRes))}>
+                    <Download size={13} strokeWidth={1.75} /> 匯出 .md
+                  </button>
+                </div>
+              )}
+            </div>
             {reportRes ? (
               <div className="stack">
                 {(reportRes.sections || []).map((s: any, j: number) => (
@@ -246,78 +368,12 @@ export default function Advisor() {
       )}
 
       {scenario === "bp" && (
-        <div className="grid g2">
-          <div className="card">
-            <h2>BP 建議</h2>
-            <div className="stack">
-              <input placeholder="藍方已選（逗號或空格分隔，例如：敖隐, 盾山）" value={blue} onChange={e => setBlue(e.target.value)} />
-              <input placeholder="紅方已選（可留空）" value={red} onChange={e => setRed(e.target.value)} />
-              <div className="row" style={{ gap: 6 }}>
-                <span className="small mute2">快速填入：</span>
-                <span className="chip sm" onClick={() => { setBlue("敖隐, 盾山"); setRed("大司命"); setSide("B"); }}>敖隐+盾山 vs 大司命</span>
-                <span className="chip sm" onClick={() => { setBlue("海月"); setRed("苏烈, 苍"); setSide("R"); }}>海月 vs 苏烈+苍</span>
-              </div>
-              <select value={side} onChange={e => setSide(e.target.value)}>
-                <option value="B">我是藍方</option>
-                <option value="R">我是紅方</option>
-              </select>
-              <div className="row">
-                <button className="btn btn-primary" disabled={busy} onClick={runBp}>{busy ? "分析中…" : "取得建議"}</button>
-                <button className="btn btn-sm" onClick={() => { setBlue(""); setRed(""); setBpRes(null); }}>清空</button>
-              </div>
-            </div>
-          </div>
-          <div className="card">
-            <h2>建議輸出</h2>
-            {bpRes ? (
-              <div>
-                <div className="stat" style={{ marginBottom: 10 }}>
-                  <div className="stat-label">當前陣容 {bpRes.side_cn}勝率</div>
-                  <div className="stat-value" style={{ fontSize: 24 }}>
-                    {fmtPct(bpRes.current_winrate?.[bpRes.side === "B" ? "blue_winrate" : "red_winrate"])}
-                  </div>
-                </div>
-                <h3>推薦 Pick</h3>
-                {(bpRes.pick || []).map((p: any, j: number) => {
-                  const myWr = p.my_winrate ?? (bpRes.side === "R" ? 1 - p.projected : p.projected);
-                  return (
-                    <div key={j} style={{ marginBottom: 8, paddingLeft: 10, borderLeft: "2px solid var(--green)" }}>
-                      <span className="hero-inline">
-                        <HeroIcon name={p.hero} size={22} /><b>{p.hero}</b>
-                      </span>
-                      <span className="small mute2" style={{ marginLeft: 8 }}>
-                        預估{bpRes.side_cn}勝率 {fmtPct(myWr)} · 增量 {(p.delta ?? 0) > 0 ? "+" : ""}{((p.delta ?? 0) * 100).toFixed(1)}pp
-                      </span>
-                      <div className="small mute2">{p.reason}</div>
-                    </div>
-                  );
-                })}
-                <h3 style={{ marginTop: 12 }}>推薦 Ban</h3>
-                {(bpRes.ban || []).map((p: any, j: number) => (
-                  <div key={j} style={{ marginBottom: 6, paddingLeft: 10, borderLeft: "2px solid var(--red)" }}>
-                    <span className="hero-inline">
-                      <HeroIcon name={p.hero} size={22} ban /><b>{p.hero}</b>
-                    </span>
-                    <div className="small mute2">{p.reason}</div>
-                  </div>
-                ))}
-                {bpRes.conditional_ban?.length > 0 && (
-                  <>
-                    <h3 style={{ marginTop: 12 }}>條件式二輪 Ban</h3>
-                    <div className="row" style={{ gap: 5 }}>
-                      {bpRes.conditional_ban.map((c: any, j: number) => (
-                        <span key={j} className="chip ban" style={{ gap: 5 }}>
-                          <HeroIcon name={c.hero} size={18} ban />{c.hero}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="small mute2" style={{ marginTop: 6 }}>{bpRes.conditional_ban_note}</div>
-                  </>
-                )}
-              </div>
-            ) : <div className="empty">輸入或留空陣容後按「取得建議」</div>}
-          </div>
-        </div>
+        <AdvisorBpWorkbench
+          heroes={meta?.heroes || []}
+          initialBlue={initialBlue}
+          initialRed={initialRed}
+          initialSide={initialSide}
+        />
       )}
 
       {scenario === "review" && (
@@ -338,6 +394,7 @@ function ReviewTab({
   reviewRes: any;
 }) {
   const [kw, setKw] = useState("");
+  const [copied, setCopied] = useState(false);
   const shownGames = useMemo(() => {
     const s = kw.trim().toLowerCase();
     if (!s) return games;
@@ -347,6 +404,7 @@ function ReviewTab({
       return kws.some(k => txt.includes(k));
     });
   }, [games, kw]);
+  const selectedGame = useMemo(() => games.find(g => String(g.id) === String(gameId)), [games, gameId]);
 
   return (
     <div className="grid g2">
@@ -372,7 +430,23 @@ function ReviewTab({
         </div>
       </div>
       <div className="card">
-        <h2>復盤結果</h2>
+        <div className="row-between" style={{ marginBottom: 10 }}>
+          <h2 style={{ marginBottom: 0 }}>復盤結果</h2>
+          {reviewRes && (
+            <div className="row" style={{ gap: 6 }}>
+              <button className="btn btn-sm" onClick={async () => {
+                const ok = await copyTextSafely(buildReviewBrief(selectedGame, reviewRes));
+                if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1800); }
+              }}>
+                {copied ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.75} />}
+                {copied ? "已複製" : "複製復盤"}
+              </button>
+              <button className="btn btn-sm" onClick={() => downloadMarkdownFile(`kpl_review_${gameId || "game"}.md`, buildReviewBrief(selectedGame, reviewRes))}>
+                <Download size={13} strokeWidth={1.75} /> 匯出 .md
+              </button>
+            </div>
+          )}
+        </div>
         {reviewRes ? (
           <div className="stack">
             {(reviewRes.summary || []).map((s: string, j: number) => (

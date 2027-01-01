@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
+import { BrandLogo } from "../components/BrandLogo";
 import { patch, post } from "../api";
 
 export default function Login() {
@@ -83,32 +84,50 @@ export default function Login() {
   }
 
   return (
-    <div style={{ maxWidth: 420, margin: "40px auto" }}>
-      <div className="card">
-        <h1 style={{ marginBottom: 4 }}>{mode === "login" ? "登入" : "註冊新帳號"}</h1>
-        <div className="muted small" style={{ marginBottom: 16 }}>
-          帳號用於儲存你的個人 BP 記錄，AI 會據此分析你的風格並提供反制建議
+      <div style={{ maxWidth: 420, margin: "40px auto" }}>
+      <div className="card" style={{ borderTop: "2px solid var(--accent)" }}>
+        <div className="row" style={{ gap: 10, marginBottom: 12 }}>
+          <BrandLogo size={54} />
+          <div className="brand-copy">
+            <h1 style={{ marginBottom: 0, fontSize: 20, lineHeight: 1.2 }}>{mode === "login" ? "登入 KPL 戰情室" : "註冊新帳號"}</h1>
+            <div className="muted small" style={{ lineHeight: 1.2 }}>個人 BP 記錄與風格分析</div>
+          </div>
         </div>
         {err && <div className="error-box">{err}</div>}
         <div className="stack">
-          <input placeholder="用戶名（3-24 字，英數字）" value={username}
-                 onChange={e => setUsername(e.target.value)} autoComplete="username" />
-          <input type="password" placeholder="密碼（至少 6 字）" value={password}
-                 onChange={e => setPassword(e.target.value)} autoComplete="current-password"
-                 onKeyDown={e => e.key === "Enter" && submit()} />
+          <div>
+            <label htmlFor="auth-user" className="small mute2" style={{ display: "block", marginBottom: 4 }}>用戶名</label>
+            <input id="auth-user" style={{ width: "100%" }} placeholder="3-24 字，英數字" value={username}
+                   onChange={e => setUsername(e.target.value)} autoComplete="username" />
+          </div>
+          <div>
+            <label htmlFor="auth-pwd" className="small mute2" style={{ display: "block", marginBottom: 4 }}>密碼</label>
+            <input id="auth-pwd" style={{ width: "100%" }} type="password" placeholder="至少 6 字" value={password}
+                   onChange={e => setPassword(e.target.value)} autoComplete="current-password"
+                   onKeyDown={e => e.key === "Enter" && submit()} />
+          </div>
           {mode === "register" && (
-            <input placeholder="暱稱（選填，留空則同用戶名）" value={nickname}
-                   onChange={e => setNickname(e.target.value)} />
+            <div>
+              <label htmlFor="auth-nick" className="small mute2" style={{ display: "block", marginBottom: 4 }}>暱稱（選填）</label>
+              <input id="auth-nick" style={{ width: "100%" }} placeholder="留空則同用戶名" value={nickname}
+                     onChange={e => setNickname(e.target.value)} />
+            </div>
           )}
           <button className="btn btn-primary" disabled={busy || !username || !password} onClick={submit}>
             {busy ? "處理中…" : mode === "login" ? "登入" : "註冊並登入"}
           </button>
           <div className="small muted" style={{ textAlign: "center" }}>
             {mode === "login" ? "還沒有帳號？" : "已有帳號？"}
-            <a style={{ marginLeft: 6, cursor: "pointer" }}
-               onClick={() => { setMode(mode === "login" ? "register" : "login"); setErr(""); }}>
+            <button
+              type="button"
+              style={{
+                marginLeft: 6, cursor: "pointer", background: "none", border: "none",
+                padding: 0, color: "var(--accent)", font: "inherit", fontWeight: 600,
+              }}
+              onClick={() => { setMode(mode === "login" ? "register" : "login"); setErr(""); }}
+            >
               {mode === "login" ? "註冊" : "登入"}
-            </a>
+            </button>
           </div>
         </div>
       </div>

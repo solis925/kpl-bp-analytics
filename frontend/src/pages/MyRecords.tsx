@@ -1,8 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { get, post, patch, del, fmtPct } from "../api";
+import { Download, RefreshCw, Scale, Search, Swords, Trash2 } from "lucide-react";
+import { get, patch, del, fmtPct } from "../api";
 import { useAuth } from "../AuthContext";
+import { downloadCsv } from "../favorites";
 import { HeroIcon } from "../HeroIcon";
+import { toSimplified, toTraditional } from "../locale";
+import "../components/creativeFeatures.css";
 
 export default function MyRecords() {
   const { user } = useAuth();
@@ -10,29 +14,108 @@ export default function MyRecords() {
   const [summary, setSummary] = useState<any>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sideFilter, setSideFilter] = useState<"" | "B" | "R">("");
+  const [resFilter, setResFilter] = useState<"" | "win" | "lose" | "unknown">("");
+  const [heroKw, setHeroKw] = useState("");
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const load = async () => {
+    loadAbortRef.current?.abort();
+    const ac = new AbortController();
+    loadAbortRef.current = ac;
     setBusy(true);
+    setErr("");
     try {
-      const [r, s] = await Promise.all([get("/api/records?limit=200"), get("/api/records/stats/summary")]);
-      setData(r); setSummary(s);
-    } catch (e: any) { setErr(e.message); }
-    finally { setBusy(false); }
+      const [r, s] = await Promise.all([
+        get("/api/records?limit=200", { signal: ac.signal }),
+        get("/api/records/stats/summary", { signal: ac.signal }),
+      ]);
+      if (!ac.signal.aborted) { setData(r); setSummary(s); }
+    } catch (e: any) {
+      if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗");
+    } finally {
+      if (!ac.signal.aborted) setBusy(false);
+    }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    return () => { loadAbortRef.current?.abort(); };
+  }, []);
 
   const setResult = async (id: number, result: string) => {
-    await patch(`/api/records/${id}`, { result });
-    load();
+    setErr("");
+    try {
+      await patch(`/api/records/${id}`, { result });
+      await load();
+    } catch (e: any) {
+      setErr(e?.message || "更新失敗");
+    }
   };
   const remove = async (id: number) => {
     if (!confirm("確定刪除此記錄？")) return;
-    await del(`/api/records/${id}`);
-    load();
+    setErr("");
+    try {
+      await del(`/api/records/${id}`);
+      await load();
+    } catch (e: any) {
+      setErr(e?.message || "刪除失敗");
+    }
   };
 
   const fp = summary?.fingerprint;
+  const rows: any[] = data?.rows || [];
+
+  const analytics = useMemo(() => {
+    let bw = 0, bn = 0, rw = 0, rn = 0;
+    const decided: ("win" | "lose")[] = [];
+    rows.forEach((r: any) => {
+      if (r.result === "win" || r.result === "lose") {
+        decided.push(r.result);
+        if (r.my_side === "B") { bn += 1; if (r.result === "win") bw += 1; }
+        else if (r.my_side === "R") { rn += 1; if (r.result === "win") rw += 1; }
+      }
+    });
+    let streakType: "win" | "lose" | null = null;
+    let streakLen = 0;
+    for (const r of decided) {
+      if (!streakType) { streakType = r; streakLen = 1; }
+      else if (r === streakType) streakLen += 1;
+      else break;
+    }
+    return {
+      blueWr: bn ? bw / bn : null, bw, bn,
+      redWr: rn ? rw / rn : null, rw, rn,
+      recent10: decided.slice(0, 10),
+      streakType, streakLen,
+    };
+  }, [rows]);
+
+  const filteredRows = useMemo(() => {
+    const s = heroKw.trim();
+    const kws = s ? Array.from(new Set([s, toSimplified(s), toTraditional(s)])) : [];
+    return rows.filter((r: any) => {
+      if (sideFilter && r.my_side !== sideFilter) return false;
+      if (resFilter && (r.result || "unknown") !== resFilter) return false;
+      if (kws.length) {
+        const pool = [...(r.my_picks || []), ...(r.opp_picks || []), ...(r.my_bans || [])];
+        if (!pool.some(h => kws.some(k => h.includes(k)))) return false;
+      }
+      return true;
+    });
+  }, [rows, sideFilter, resFilter, heroKw]);
+
+  const exportRecordsCsv = () => {
+    downloadCsv(
+      "my_kpl_bp_records.csv",
+      ["編號", "時間", "模式", "我方方位", "我方陣容", "對手陣容", "我方Ban", "結果"],
+      filteredRows.map((r: any) => [
+        r.id, r.created_at, r.mode, r.my_side || "",
+        (r.my_picks || []).join(" / "), (r.opp_picks || []).join(" / "),
+        (r.my_bans || []).join(" / "), r.result || "unknown",
+      ]),
+    );
+  };
 
   return (
     <div>
@@ -45,23 +128,56 @@ export default function MyRecords() {
           </div>
         </div>
         <div className="row">
-          <Link className="btn btn-sm" to="/battle">去打一局 →</Link>
-          <button className="btn btn-sm" onClick={load} disabled={busy}>重新載入</button>
+          <Link className="btn btn-sm btn-primary" to="/battle">
+            <Swords size={14} strokeWidth={1.75} /> 去打一局
+          </Link>
+          {filteredRows.length > 0 && (
+            <button className="btn btn-sm" onClick={exportRecordsCsv}>
+              <Download size={13} strokeWidth={1.75} /> 匯出 CSV
+            </button>
+          )}
+          <button className="btn btn-sm" onClick={load} disabled={busy}>
+            <RefreshCw size={13} strokeWidth={1.75} /> 重新載入
+          </button>
         </div>
       </div>
 
       {err && <div className="error-box">{err}</div>}
 
       {summary && (
-        <div className="grid g2" style={{ marginBottom: 16 }}>
-          <div className="stat">
+        <div className="grid g4" style={{ marginBottom: 16 }}>
+          <div className="stat stat-featured">
             <div className="stat-label">總局數</div>
             <div className="stat-value">{summary.total}</div>
             <div className="stat-sub">勝 {summary.wins} / 負 {summary.losses}</div>
           </div>
           <div className="stat">
-            <div className="stat-label">勝率</div>
-            <div className="stat-value" style={{ color: "var(--green)" }}>{fmtPct(summary.winrate)}</div>
+            <div className="stat-label">總勝率</div>
+            <div className="stat-value" style={{ color: (summary.winrate ?? 0) >= 0.5 ? "var(--green)" : "var(--red)" }}>
+              {fmtPct(summary.winrate)}
+            </div>
+            <div className="stat-sub">已定勝負 {summary.wins + summary.losses} 局</div>
+          </div>
+          <div className="stat">
+            <div className="stat-label">藍方 / 紅方勝率</div>
+            <div className="stat-value" style={{ fontSize: 22, color: "var(--blue)" }}>
+              {fmtPct(analytics.blueWr)}
+              <span className="small mute2" style={{ fontWeight: 500, marginLeft: 6 }}>/ {fmtPct(analytics.redWr)}</span>
+            </div>
+            <div className="stat-sub">藍 n={analytics.bn} · 紅 n={analytics.rn}</div>
+          </div>
+          <div className="stat">
+            <div className="stat-label">近期走勢（近 {analytics.recent10.length} 場）</div>
+            <div className="row" style={{ gap: 4, marginTop: 10 }}>
+              {analytics.recent10.length ? analytics.recent10.map((r, i) => (
+                <span key={i} className={`pill ${r === "win" ? "pill-green" : "pill-mute"}`} style={{ padding: "1px 6px" }}>
+                  {r === "win" ? "勝" : "負"}
+                </span>
+              )) : <span className="small mute2">尚無已定勝負記錄</span>}
+            </div>
+            {analytics.streakType && analytics.streakLen >= 2 && (
+              <div className="stat-sub">當前 {analytics.streakLen} 連{analytics.streakType === "win" ? "勝" : "敗"}</div>
+            )}
           </div>
         </div>
       )}
@@ -97,6 +213,26 @@ export default function MyRecords() {
       )}
 
       <div className="card card-tight">
+        {rows.length > 0 && (
+          <div className="row-between" style={{ padding: "2px 2px 12px", gap: 8 }}>
+            <div className="row" style={{ gap: 6 }}>
+              {([["", "全部方位"], ["B", "藍方"], ["R", "紅方"]] as const).map(([v, l]) => (
+                <span key={v || "all-side"} className={`chip sm ${sideFilter === v ? "sel" : ""}`} onClick={() => setSideFilter(v)}>{l}</span>
+              ))}
+              {([["", "全部結果"], ["win", "勝"], ["lose", "負"], ["unknown", "未定"]] as const).map(([v, l]) => (
+                <span key={v || "all-res"} className={`chip sm ${resFilter === v ? "sel" : ""}`} onClick={() => setResFilter(v)}>{l}</span>
+              ))}
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+                <Search size={12} strokeWidth={1.75} style={{ position: "absolute", left: 8, color: "var(--tx-mute)", pointerEvents: "none" }} />
+                <input placeholder="搜尋英雄（繁/簡）…" value={heroKw} onChange={e => setHeroKw(e.target.value)}
+                       style={{ width: 152, paddingLeft: 26, fontSize: 12.5 }} />
+              </div>
+              <span className="small mute2">顯示 {filteredRows.length}/{rows.length} 局</span>
+            </div>
+          </div>
+        )}
         <div className="table-wrap">
           <table>
             <thead>
@@ -105,11 +241,16 @@ export default function MyRecords() {
                 <th>結果</th><th>操作</th></tr>
             </thead>
             <tbody>
-              {(data?.rows || []).map((r: any) => (
+              {filteredRows.map((r: any) => {
+                const bluePicks = r.my_side === "R" ? (r.opp_picks || []) : (r.my_picks || []);
+                const redPicks = r.my_side === "R" ? (r.my_picks || []) : (r.opp_picks || []);
+                const canDiagnose = bluePicks.length > 0 && redPicks.length > 0;
+                const diagUrl = `/lineup-predict?blue=${encodeURIComponent(bluePicks.join(","))}&red=${encodeURIComponent(redPicks.join(","))}`;
+                return (
                 <tr key={r.id}>
                   <td className="num mute2">{r.id}</td>
                   <td className="mono small" style={{ whiteSpace: "nowrap" }}>{r.created_at}</td>
-                  <td className="small" style={{ whiteSpace: "nowrap" }}>{r.mode}{r.difficulty ? ` · ${r.difficulty}` : ""}</td>
+                  <td className="small" style={{ whiteSpace: "nowrap" }}>{r.mode}</td>
                   <td><span className={`pill ${r.my_side === "B" ? "pill-blue" : "pill-red"}`}>{r.my_side || "—"}</span></td>
                   <td className="small" style={{ minWidth: 165 }}>
                     <div className="row" style={{ gap: 4 }}>
@@ -144,13 +285,26 @@ export default function MyRecords() {
                     </select>
                   </td>
                   <td style={{ whiteSpace: "nowrap" }}>
-                    <button className="btn btn-sm btn-danger" onClick={() => remove(r.id)}>刪除</button>
+                    <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                      {canDiagnose && (
+                        <Link to={diagUrl} className="btn btn-sm" title="送入陣容勝率預測看對位與微調建議">
+                          <Scale size={12} strokeWidth={1.75} /> 復盤
+                        </Link>
+                      )}
+                      <button className="btn btn-sm btn-danger" onClick={() => remove(r.id)} aria-label={`刪除記錄 #${r.id}`}>
+                        <Trash2 size={13} strokeWidth={1.75} /> 刪除
+                      </button>
+                    </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
+        {rows.length > 0 && filteredRows.length === 0 && (
+          <div className="empty">沒有符合篩選條件的記錄。</div>
+        )}
         {(!data || data.rows.length === 0) && (
           <div className="empty">
             還沒有記錄。去 <Link to="/battle">AI 對戰（人 vs AI）</Link> 選完一局後，系統會自動記入這裡。

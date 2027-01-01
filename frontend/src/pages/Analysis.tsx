@@ -1,9 +1,14 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { ArrowLeftRight, FileText, Scale, Search } from "lucide-react";
 import { get, post, fmtPct, fmtNum, confCN, confClass } from "../api";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
 import { HeroIcon } from "../HeroIcon";
 import MinGamesInput from "../components/MinGamesInput";
+import RosterPicker, { EMPTY_ROSTER, getTeamDefaultRoster, toApiPlayers, useRosters, useTeamRosterState } from "../components/RosterPicker";
+import { KPL_LANES, LaneIcon, normalizeLaneKey } from "../components/TeamBadge";
+import { toSimplified, toTraditional } from "../locale";
+import "../components/creativeFeatures.css";
 
 type Tab = "synergy" | "counter" | "tiers" | "bporder" | "h2h";
 
@@ -27,7 +32,7 @@ export default function Analysis() {
       <div className="muted small" style={{ marginBottom: 14 }}>
         協同網絡、克制矩陣、梯隊強度、BP 流向、賽前對比
       </div>
-      <div className="tabs">
+      <div className="tabs tabs-scroll">
         {([["synergy", "協同組合"], ["counter", "克制矩陣"],
            ["tiers", "版本梯隊"], ["bporder", "BP 流向"], ["h2h", "賽前對比"]] as [Tab, string][]).map(([k, l]) => (
           <div key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{l}</div>
@@ -47,17 +52,36 @@ function Synergy() {
   const [rows, setRows] = useState<any[]>([]);
   const [mode, setMode] = useState<"pair" | "triple">("pair");
   const [minN, setMinN] = useState(5);
+  const [q, setQ] = useState("");
 
   useEffect(() => {
+    const ac = new AbortController();
     const url = mode === "pair" ? `/api/synergy?min_n=${minN}&limit=100` : `/api/triples?min_n=${minN}&limit=100`;
-    get(url).then(d => setRows(d.rows)).catch(() => setRows([]));
+    get(url, { signal: ac.signal })
+      .then(d => { if (!ac.signal.aborted) setRows(d.rows || []); })
+      .catch(e => { if (!ac.signal.aborted && e?.name !== "AbortError") setRows([]); });
+    return () => ac.abort();
   }, [mode, minN]);
+
+  const shown = useMemo(() => {
+    const s = q.trim();
+    if (!s) return rows;
+    const kws = Array.from(new Set([s, toSimplified(s), toTraditional(s)]));
+    return rows.filter(r => {
+      const names = mode === "pair" ? [r.hero_a_name, r.hero_b_name] : (r.heroes || []);
+      return names.some((n: string) => n && kws.some(k => n.includes(k)));
+    });
+  }, [rows, mode, q]);
 
   return (
     <div className="card">
       <div className="row-between" style={{ marginBottom: 10 }}>
-        <h2 style={{ marginBottom: 0 }}>{mode === "pair" ? "雙人協同榜" : "三人組合榜"}</h2>
+        <h2 style={{ marginBottom: 0 }}>{mode === "pair" ? "雙人協同榜" : "三人組合榜"}（{shown.length}）</h2>
         <div className="row">
+          <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+            <Search size={12} strokeWidth={1.75} style={{ position: "absolute", left: 8, color: "var(--tx-mute)", pointerEvents: "none" }} />
+            <input placeholder="篩選英雄（繁/簡）…" value={q} onChange={e => setQ(e.target.value)} style={{ width: 152, paddingLeft: 26, fontSize: 12.5 }} />
+          </div>
           <select value={mode} onChange={e => setMode(e.target.value as any)}>
             <option value="pair">雙人組合</option>
             <option value="triple">三人組合</option>
@@ -66,17 +90,20 @@ function Synergy() {
         </div>
       </div>
       <div className="muted small" style={{ marginBottom: 10 }}>
-        已依出場樣本數進行穩健加權排序，避免小樣本偶然全勝高估
+        已依出場樣本數進行穩健加權排序，避免小樣本偶然全勝高估；點擊「試陣」可直接送入陣容勝率預測
       </div>
       <div className="table-wrap" style={{ maxHeight: 560, overflowY: "auto" }}>
         <table>
           <thead>
             <tr><th className="num">#</th><th>{mode === "pair" ? "組合" : "三人組合"}</th>
               <th className="num">場次</th><th className="num">勝</th><th className="num">勝率</th>
-              <th className="num">95% CI</th><th className="num">收縮勝率</th><th>可信度</th></tr>
+              <th className="num">95% CI</th><th className="num">收縮勝率</th><th>可信度</th><th>操作</th></tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => (
+            {shown.map((r, i) => {
+              const comboNames = mode === "pair" ? [r.hero_a_name, r.hero_b_name] : (r.heroes || []);
+              const tryUrl = `/lineup-predict?blue=${encodeURIComponent(comboNames.filter(Boolean).join(","))}`;
+              return (
               <tr key={i}>
                 <td className="num mute2">{i + 1}</td>
                 <td>
@@ -109,8 +136,10 @@ function Synergy() {
                 <td className="num small mute2">{fmtPct(r.ci_low)}–{fmtPct(r.ci_high)}</td>
                 <td className="num mono">{fmtPct(r.shrunk)}</td>
                 <td><span className={`pill ${confClass(r.confidence)}`}>{confCN[r.confidence]}</span></td>
+                <td><Link to={tryUrl} className="wr-action-link"><Scale size={11} strokeWidth={1.75} /> 試陣</Link></td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -121,33 +150,51 @@ function Synergy() {
 /* ---------------- 克制矩陣 ---------------- */
 function Counter() {
   const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState("");
   const [top, setTop] = useState(25);
   const [minN, setMinN] = useState(5);
+  const [focusHero, setFocusHero] = useState("");
 
   useEffect(() => {
-    get(`/api/counter?min_n=${minN}`).then(setData).catch(() => setData(null));
+    const ac = new AbortController();
+    setErr("");
+    get(`/api/counter?min_n=${minN}`, { signal: ac.signal })
+      .then(d => { if (!ac.signal.aborted) setData(d); })
+      .catch(e => { if (!ac.signal.aborted && e?.name !== "AbortError") { setData(null); setErr(e.message || "載入失敗"); } });
+    return () => ac.abort();
   }, [minN]);
 
-  const { matrix, names } = useMemo(() => {
-    if (!data) return { matrix: [], names: [] };
+  const { matrix, names, nameOf, focusStats } = useMemo(() => {
+    if (!data) return { matrix: [], names: [], nameOf: {} as Record<number, string>, focusStats: null as null | { best: any[]; worst: any[] } };
     const cellMap: Record<string, any> = {};
     (data.cells || []).forEach((c: any) => { cellMap[`${c.hero}-${c.vs}`] = c; });
-    // 以出場最多的英雄為軸
     const degree: Record<number, number> = {};
     (data.cells || []).forEach((c: any) => {
       degree[c.hero] = (degree[c.hero] || 0) + 1;
       degree[c.vs] = (degree[c.vs] || 0) + 1;
     });
     const ids = Object.entries(degree).sort((a, b) => b[1] - a[1]).slice(0, top).map(([id]) => +id);
-    const nameOf: Record<number, string> = {};
-    (data.heroes || []).forEach((h: any) => { nameOf[h.id] = h.name; });
+    const nm: Record<number, string> = {};
+    (data.heroes || []).forEach((h: any) => { nm[h.id] = h.name; });
     const m = ids.map((y, yi) => ids.map((x, xi) => {
       const c = cellMap[`${y}-${x}`];
       return c ? [xi, yi, c.rate, c.n] : [xi, yi, "-", 0];
     })).flat();
-    return { matrix: m, names: ids.map(id => nameOf[id] || String(id)) };
-  }, [data, top]);
+    let fs: null | { best: any[]; worst: any[] } = null;
+    if (focusHero) {
+      const target = (data.heroes || []).find((h: any) => h.name === focusHero);
+      if (target) {
+        const list = (data.cells || []).filter((c: any) => c.hero === target.id && c.rate != null);
+        fs = {
+          best: list.slice().sort((a: any, b: any) => b.rate - a.rate || b.n - a.n).slice(0, 5),
+          worst: list.slice().sort((a: any, b: any) => a.rate - b.rate || b.n - a.n).slice(0, 5),
+        };
+      }
+    }
+    return { matrix: m, names: ids.map(id => nm[id] || String(id)), nameOf: nm, focusStats: fs };
+  }, [data, top, focusHero]);
 
+  if (err) return <div className="error-box">{err}</div>;
   if (!data) return <div className="loading"><span className="spinner" /></div>;
 
   const option = {
@@ -159,14 +206,14 @@ function Counter() {
       },
     },
     grid: { left: 90, right: 20, top: 20, bottom: 80 },
-    xAxis: { type: "category", data: names, ...darkAxis, axisLabel: { color: "#93a1b5", fontSize: 10, rotate: 60 } },
-    yAxis: { type: "category", data: names, ...darkAxis, axisLabel: { color: "#93a1b5", fontSize: 10 } },
+    xAxis: { type: "category", data: names, ...darkAxis, axisLabel: { color: "#8694a8", fontSize: 10, rotate: 60 } },
+    yAxis: { type: "category", data: names, ...darkAxis, axisLabel: { color: "#8694a8", fontSize: 10 } },
     visualMap: {
       dimension: 2,
       min: 0.3, max: 0.7, calculable: true, orient: "horizontal", left: "center", bottom: 0,
-      textStyle: { color: "#93a1b5", fontSize: 11 },
+      textStyle: { color: "#a6b2c2", fontSize: 11 },
       text: ["藍方/上方高勝率 (70%)", "被克制 (30%)"],
-      inRange: { color: ["#ff5577", "#3a4353", "#3d7eff"] },
+      inRange: { color: ["#f04e64", "#1a212c", "#3b82f6"] },
     },
     series: [{
       type: "heatmap", data: matrix,
@@ -180,6 +227,10 @@ function Counter() {
       <div className="row-between" style={{ marginBottom: 10 }}>
         <h2 style={{ marginBottom: 0 }}>英雄克制熱力圖</h2>
         <div className="row">
+          <select value={focusHero} onChange={e => setFocusHero(e.target.value)} style={{ minWidth: 140 }}>
+            <option value="">鎖定焦點英雄查詢…</option>
+            {(data.heroes || []).map((h: any) => <option key={h.id} value={h.name}>{h.name}</option>)}
+          </select>
           <MinGamesInput value={minN} onChange={setMinN} presets={[3, 5, 10, 20]} min={1} />
           <span className="small mute2">顯示</span>
           <select value={top} onChange={e => setTop(+e.target.value)}>
@@ -189,6 +240,48 @@ function Counter() {
           </select>
         </div>
       </div>
+      {focusHero && focusStats && (
+        <div className="wr-bp-sides" style={{ marginBottom: 12 }}>
+          <div className="wr-tactic-col">
+            <div className="wr-tactic-title"><span style={{ color: "var(--green)" }}>{focusHero} 最佔優對手（n≥{minN}）</span></div>
+            {focusStats.best.map((c: any) => {
+              const vsName = nameOf[c.vs] || String(c.vs);
+              return (
+                <div key={c.vs} className="wr-tactic-row">
+                  <Link to={`/heroes/${encodeURIComponent(vsName)}`} className="hero-inline small">
+                    <HeroIcon id={c.vs} name={vsName} size={20} /><span>{vsName}</span>
+                  </Link>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="mono small" style={{ color: "var(--green)" }}>{fmtPct(c.rate)}</span>
+                    <span className="small mute2">n={c.n}</span>
+                    <Link to={`/lineup-predict?blue=${encodeURIComponent(focusHero)}&red=${encodeURIComponent(vsName)}`} className="wr-action-link">試陣</Link>
+                  </div>
+                </div>
+              );
+            })}
+            {!focusStats.best.length && <span className="small mute2">無滿足 n≥{minN} 的對手記錄</span>}
+          </div>
+          <div className="wr-tactic-col">
+            <div className="wr-tactic-title"><span style={{ color: "var(--red)" }}>{focusHero} 最難打對手（n≥{minN}）</span></div>
+            {focusStats.worst.map((c: any) => {
+              const vsName = nameOf[c.vs] || String(c.vs);
+              return (
+                <div key={c.vs} className="wr-tactic-row">
+                  <Link to={`/heroes/${encodeURIComponent(vsName)}`} className="hero-inline small">
+                    <HeroIcon id={c.vs} name={vsName} size={20} /><span>{vsName}</span>
+                  </Link>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="mono small" style={{ color: "var(--red)" }}>{fmtPct(c.rate)}</span>
+                    <span className="small mute2">n={c.n}</span>
+                    <Link to={`/lineup-predict?blue=${encodeURIComponent(vsName)}&red=${encodeURIComponent(focusHero)}`} className="wr-action-link">反制</Link>
+                  </div>
+                </div>
+              );
+            })}
+            {!focusStats.worst.length && <span className="small mute2">無滿足 n≥{minN} 的對手記錄</span>}
+          </div>
+        </div>
+      )}
       <div className="muted small" style={{ marginBottom: 8 }}>
         縱軸英雄在場時，對上橫軸英雄的勝率（藍 &gt; 50% 佔優，紅 &lt; 50% 劣勢）。只用同場次數 ≥{minN} 的組合。
       </div>
@@ -201,44 +294,76 @@ function Counter() {
 function Tiers() {
   const [rows, setRows] = useState<any[]>([]);
   const [tier, setTier] = useState("");
+  const [lane, setLane] = useState("");
+  const [q, setQ] = useState("");
 
   useEffect(() => { get("/api/predict/hero-strength").then(d => setRows(d.rows)).catch(() => {}); }, []);
 
-  const shown = tier ? rows.filter(r => r.tier === tier) : rows;
+  const shown = useMemo(() => {
+    const s = q.trim();
+    const kws = s ? Array.from(new Set([s, toSimplified(s), toTraditional(s)])) : [];
+    return rows.filter(r => {
+      if (tier && r.tier !== tier) return false;
+      if (lane) {
+        const lanes: string[] = (r.lanes && r.lanes.length ? r.lanes : r.roles) || [];
+        if (!lanes.some(l => normalizeLaneKey(l) === lane)) return false;
+      }
+      if (kws.length && !kws.some(k => (r.name || "").includes(k))) return false;
+      return true;
+    });
+  }, [rows, tier, lane, q]);
+
+  const chartRows = shown.slice(0, 60);
   const option = {
     tooltip: { ...tooltipStyle, trigger: "axis" },
     grid: { left: 8, right: 16, top: 20, bottom: 60, containLabel: true },
-    xAxis: { type: "category", data: rows.slice(0, 60).map(r => r.name), ...darkAxis,
-             axisLabel: { color: "#93a1b5", fontSize: 10, rotate: 60 } },
+    xAxis: { type: "category", data: chartRows.map(r => r.name), ...darkAxis,
+             axisLabel: { color: "#8694a8", fontSize: 10, rotate: 60 } },
     yAxis: { type: "value", name: "強度", ...darkAxis },
     series: [{
-      type: "bar", data: rows.slice(0, 60).map(r => r.strength), barWidth: "62%",
-      itemStyle: { color: (p: any) => {
-        const v = p.value;
-        return v >= 63 ? "#ff6b6b" : v >= 57 ? "#ffa94d" : v >= 51 ? "#4dabf7" : v >= 45 ? "#63e6be" : "#868e96";
-      } },
+      type: "bar", data: chartRows.map(r => r.strength), barWidth: "62%",
+      itemStyle: {
+        borderRadius: [3, 3, 0, 0],
+        color: (p: any) => {
+          const v = p.value;
+          return v >= 63 ? "#f04e64" : v >= 57 ? "#e5a93c" : v >= 51 ? "#3b82f6" : v >= 45 ? "#22b573" : "#8694a8";
+        },
+      },
     }],
   };
 
   return (
     <div>
       <div className="card">
-        <h2>版本梯隊強度（Top 60）</h2>
+        <h2>版本梯隊強度（{lane ? `${lane} · ` : ""}Top {chartRows.length}）</h2>
         <div className="muted small" style={{ marginBottom: 8 }}>
           結合近期賽場表現與 BP 優先度綜合評估的英雄強度指標，50 = 聯盟平均
         </div>
         <Chart option={option} height={340} />
       </div>
       <div className="card">
-        <div className="row-between" style={{ marginBottom: 10 }}>
-          <h2 style={{ marginBottom: 0 }}>完整梯隊表</h2>
-          <div className="row">
+        <div className="row-between" style={{ marginBottom: 10, gap: 8 }}>
+          <h2 style={{ marginBottom: 0 }}>完整梯隊表（{shown.length}）</h2>
+          <div className="row" style={{ gap: 6 }}>
+            <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+              <Search size={12} strokeWidth={1.75} style={{ position: "absolute", left: 8, color: "var(--tx-mute)", pointerEvents: "none" }} />
+              <input placeholder="搜尋英雄…" value={q} onChange={e => setQ(e.target.value)} style={{ width: 132, paddingLeft: 26, fontSize: 12.5 }} />
+            </div>
             {["", "T0", "T1", "T2", "T3", "T4"].map(t => (
               <span key={t || "all"} className={`chip ${tier === t ? "sel" : ""}`} onClick={() => setTier(t)}>
                 {t || "全部"}
               </span>
             ))}
           </div>
+        </div>
+        <div className="row" style={{ gap: 5, marginBottom: 10 }}>
+          <span className={`chip sm ${lane === "" ? "sel" : ""}`} onClick={() => setLane("")}>全部分路</span>
+          {KPL_LANES.map(l => (
+            <span key={l.key} className={`chip sm ${lane === l.key ? "sel" : ""}`}
+                  style={{ gap: 4 }} onClick={() => setLane(lane === l.key ? "" : l.key)}>
+              <LaneIcon lane={l.key} size={13} />{l.short}
+            </span>
+          ))}
         </div>
         <div className="table-wrap" style={{ maxHeight: 560, overflowY: "auto" }}>
           <table>
@@ -275,8 +400,16 @@ function Tiers() {
 /* ---------------- BP 流向 ---------------- */
 function BpOrder() {
   const [data, setData] = useState<any>(null);
+  const [err, setErr] = useState("");
   const [phase, setPhase] = useState<"all" | "b1" | "p1" | "b2" | "p2">("all");
-  useEffect(() => { get("/api/bp/order").then(setData).catch(() => {}); }, []);
+  useEffect(() => {
+    const ac = new AbortController();
+    get("/api/bp/order", { signal: ac.signal })
+      .then(d => { if (!ac.signal.aborted) setData(d); })
+      .catch(e => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); });
+    return () => ac.abort();
+  }, []);
+  if (err) return <div className="error-box">{err}</div>;
   if (!data) return <div className="loading"><span className="spinner" /></div>;
 
   const shownSteps = (data.steps || []).filter((s: any) => {
@@ -300,7 +433,7 @@ function BpOrder() {
           </div>
         </div>
         <div className="muted small" style={{ marginBottom: 10 }}>
-          由 795 場真實時序反推（791/795 完全一致）：4 藍紅 Ban → 6 Pick → 6 Ban → 4 Pick
+          標準 20 手 BP 時序（依全庫完整時序對局反推）：4 藍紅 Ban → 6 Pick → 6 Ban → 4 Pick
         </div>
         <div className="bp-line">
           {data.steps.map((s: any) => (
@@ -336,23 +469,75 @@ function BpOrder() {
 /* ---------------- 賽前對比 ---------------- */
 function H2H({ a, b }: { a: string; b: string }) {
   const [teams, setTeams] = useState<any[]>([]);
-  const [ta, setTa] = useState(a);
-  const [tb, setTb] = useState(b);
+  const { rosters } = useRosters();
+  const {
+    blueTeam: ta, setBlueTeam: setTa, setBlueTeamRaw: setTaRaw,
+    redTeam: tb, setRedTeam: setTb, setRedTeamRaw: setTbRaw,
+    rosterEnabled, setRosterEnabled, setRosterEnabledRaw, manualOffRef,
+    bluePlayers, setBluePlayers,
+    redPlayers, setRedPlayers,
+    swapTeamRosters,
+  } = useTeamRosterState(rosters, a, b);
   const [res, setRes] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const reqGenRef = useRef(0);
+  const reqAbortRef = useRef<AbortController | null>(null);
+  const lastAutoSigRef = useRef("");
 
-  useEffect(() => { get("/api/teams").then(d => setTeams(d.rows)).catch(() => {}); }, []);
-  useEffect(() => { if (a && b) run(a, b); }, [a, b]);
+  useEffect(() => {
+    const ac = new AbortController();
+    get("/api/teams", { signal: ac.signal }).then(d => { if (!ac.signal.aborted) setTeams(d.rows); }).catch(() => {});
+    return () => {
+      ac.abort();
+      reqAbortRef.current?.abort();
+    };
+  }, []);
 
-  const run = async (x: string, y: string) => {
+  const run = async (
+    x: string, y: string,
+    bp = bluePlayers, rp = redPlayers, useRoster = rosterEnabled,
+  ) => {
     if (!x || !y) return;
+    reqAbortRef.current?.abort();
+    const ac = new AbortController();
+    reqAbortRef.current = ac;
+    const myGen = ++reqGenRef.current;
     setBusy(true); setErr("");
+    const bpPayload = useRoster ? toApiPlayers(bp) : null;
+    const rpPayload = useRoster ? toApiPlayers(rp) : null;
     try {
-      setRes(await post("/api/predict/matchup", { team_a: x, team_b: y }));
-    } catch (e: any) { setErr(e.message); }
-    finally { setBusy(false); }
+      const r = await post("/api/predict/matchup", {
+        team_a: x,
+        team_b: y,
+        ...(bpPayload ? { blue_players: bpPayload } : {}),
+        ...(rpPayload ? { red_players: rpPayload } : {}),
+      }, { signal: ac.signal });
+      if (myGen === reqGenRef.current && !ac.signal.aborted) setRes(r);
+    } catch (e: any) {
+      if (myGen === reqGenRef.current && !ac.signal.aborted && e?.name !== "AbortError") setErr(e.message);
+    } finally {
+      if (reqAbortRef.current === ac) reqAbortRef.current = null;
+      if (myGen === reqGenRef.current && !ac.signal.aborted) setBusy(false);
+    }
   };
+
+  useEffect(() => {
+    if (!a || !b) return;
+    const pa = rosters ? getTeamDefaultRoster(rosters, a) : [...EMPTY_ROSTER];
+    const pb = rosters ? getTeamDefaultRoster(rosters, b) : [...EMPTY_ROSTER];
+    const useR = !manualOffRef.current && (pa.some(Boolean) || pb.some(Boolean));
+    const sig = `${a}|${b}|${rosters ? "1" : "0"}|${useR ? "1" : "0"}`;
+    if (lastAutoSigRef.current === sig) return;
+    lastAutoSigRef.current = sig;
+    setTaRaw(a);
+    setTbRaw(b);
+    setBluePlayers(pa);
+    setRedPlayers(pb);
+    setRosterEnabledRaw(useR);
+    run(a, b, pa, pb, useR);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a, b, rosters]);
 
   return (
     <div>
@@ -362,7 +547,14 @@ function H2H({ a, b }: { a: string; b: string }) {
             <option value="">藍方戰隊…</option>
             {teams.map(t => <option key={t.team} value={t.team}>{t.team}</option>)}
           </select>
-          <span className="mute2">vs</span>
+          <button className="btn btn-sm" title="互換藍紅戰隊" disabled={!ta && !tb} onClick={() => {
+            const na = tb; const nb = ta;
+            const nbp = [...redPlayers]; const nrp = [...bluePlayers];
+            swapTeamRosters();
+            if (res && na && nb) run(na, nb, nbp, nrp, rosterEnabled);
+          }}>
+            <ArrowLeftRight size={13} strokeWidth={1.75} />
+          </button>
           <select value={tb} onChange={e => setTb(e.target.value)} style={{ minWidth: 150 }}>
             <option value="">紅方戰隊…</option>
             {teams.map(t => <option key={t.team} value={t.team}>{t.team}</option>)}
@@ -370,7 +562,32 @@ function H2H({ a, b }: { a: string; b: string }) {
           <button className="btn btn-primary btn-sm" disabled={busy || !ta || !tb} onClick={() => run(ta, tb)}>
             {busy ? "計算中…" : "賽前預估"}
           </button>
+          {ta && tb && ta !== tb && (
+            <>
+              <Link to={`/advisor?tab=report&a=${encodeURIComponent(ta)}&b=${encodeURIComponent(tb)}`} className="btn btn-sm">
+                <FileText size={13} strokeWidth={1.75} /> 完整賽前報告
+              </Link>
+              <Link to={`/side-predict?loser=${encodeURIComponent(ta)}&winner=${encodeURIComponent(tb)}`} className="btn btn-sm">
+                <ArrowLeftRight size={13} strokeWidth={1.75} /> 敗方選邊預測
+              </Link>
+            </>
+          )}
         </div>
+        <RosterPicker
+          rosters={rosters}
+          blueTeam={ta}
+          redTeam={tb}
+          bluePlayers={bluePlayers}
+          redPlayers={redPlayers}
+          onBluePlayersChange={setBluePlayers}
+          onRedPlayersChange={setRedPlayers}
+          enabled={rosterEnabled}
+          onEnabledChange={setRosterEnabled}
+          title="首發 5 人選手因素（賽前對比）"
+          subtitle="選戰隊自動帶入最新 5 路首發，可隨時替換或清空"
+          disabled={busy}
+          style={{ marginTop: 10 }}
+        />
         {err && <div className="error-box" style={{ marginTop: 10 }}>{err}</div>}
       </div>
 

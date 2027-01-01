@@ -1,4 +1,4 @@
-export const API_BASE = (((import.meta as any).env?.VITE_API_BASE as string) || "").replace(/\/$/, "");
+export const API_BASE = (((import.meta as any).env?.VITE_API_BASE as string) || "").trim().replace(/\/+$/, "");
 
 export const apiUrl = (path: string) => API_BASE + path;
 
@@ -61,6 +61,103 @@ export function isColdStartError(err: any): boolean {
   return err instanceof TypeError || err.name === "TypeError";
 }
 
+const CACHE_TTL_MS = 120_000;
+const SESSION_TTL_MS = 300_000;
+const CACHE_MAX_ENTRIES = 80;
+const SESSION_PREFIX = "kpl_api_v1:";
+
+const PUBLIC_CACHEABLE_PREFIXES = [
+  "/api/meta", "/api/seasons", "/api/stages", "/api/overview",
+  "/api/heroes", "/api/teams", "/api/matches", "/api/games",
+  "/api/bp/", "/api/synergy", "/api/triples", "/api/counter",
+  "/api/h2h", "/api/predict/",
+];
+const PUBLIC_NO_AUTH_PREFIXES = ["/api/health", ...PUBLIC_CACHEABLE_PREFIXES];
+
+const memCache = new Map<string, { ts: number; data: any }>();
+const inFlight = new Map<string, Promise<any>>();
+
+function isPublicNoAuth(path: string): boolean {
+  return PUBLIC_NO_AUTH_PREFIXES.some((p) => path === p || path.startsWith(p + "?") || path.startsWith(p));
+}
+
+function isCacheableGet(path: string): boolean {
+  return PUBLIC_CACHEABLE_PREFIXES.some((p) => path === p || path.startsWith(p + "?") || path.startsWith(p));
+}
+
+function readSessionCache<T = any>(path: string): T | null {
+  try {
+    if (typeof sessionStorage === "undefined") return null;
+    const raw = sessionStorage.getItem(SESSION_PREFIX + path);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.ts !== "number" || Date.now() - parsed.ts > SESSION_TTL_MS) {
+      sessionStorage.removeItem(SESSION_PREFIX + path);
+      return null;
+    }
+    return parsed.data as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionCache(path: string, data: any) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (
+      path !== "/api/overview" &&
+      path !== "/api/meta" &&
+      path !== "/api/teams" &&
+      !path.startsWith("/api/heroes?sort=pick") &&
+      !path.startsWith("/api/matches?limit=30&offset=0")
+    ) {
+      return;
+    }
+    const serialized = JSON.stringify({ ts: Date.now(), data });
+    if (serialized.length <= 160_000) {
+      sessionStorage.setItem(SESSION_PREFIX + path, serialized);
+    }
+  } catch {}
+}
+
+function setMemCache(path: string, data: any) {
+  if (memCache.size >= CACHE_MAX_ENTRIES && !memCache.has(path)) {
+    const firstKey = memCache.keys().next().value;
+    if (firstKey !== undefined) memCache.delete(firstKey);
+  }
+  memCache.set(path, { ts: Date.now(), data });
+  writeSessionCache(path, data);
+}
+
+export function getCached<T = any>(path: string): T | null {
+  const hit = memCache.get(path);
+  if (hit && Date.now() - hit.ts < CACHE_TTL_MS) return hit.data as T;
+  const sess = readSessionCache<T>(path);
+  if (sess != null) {
+    memCache.set(path, { ts: Date.now(), data: sess });
+    return sess;
+  }
+  return null;
+}
+
+export function clearApiCache() {
+  memCache.clear();
+  inFlight.clear();
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+      (e) => { signal.removeEventListener("abort", onAbort); reject(e); },
+    );
+  });
+}
+
 function sleep(ms: number, signal?: AbortSignal | null) {
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) { reject(new DOMException("Aborted", "AbortError")); return; }
@@ -74,69 +171,123 @@ function sleep(ms: number, signal?: AbortSignal | null) {
 export async function api(path: string, opts: RequestInit = {}) {
   const method = (opts.method || "GET").toUpperCase();
   const isGet = method === "GET";
-  const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as any) };
-  const token = localStorage.getItem("kpl_token");
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const cacheable = isGet && !opts.headers && isCacheableGet(path);
 
-  const startedAt = Date.now();
-  let attempt = 0;
-  let tracked = false;
-  if (isGet) {
-    tracked = true;
-    inFlightGets += 1;
-    if (inFlightGets === 1 && !warmActive && !warmDelayTimer) {
-      warmDelayTimer = setTimeout(() => {
-        if (inFlightGets > 0) startWarming(false);
-      }, WARM_HINT_DELAY_MS);
+  if (cacheable) {
+    const hit = memCache.get(path);
+    if (hit && Date.now() - hit.ts < CACHE_TTL_MS) {
+      return hit.data;
+    }
+    const existing = inFlight.get(path);
+    if (existing) {
+      return raceWithAbort(existing, opts.signal);
     }
   }
 
-  try {
-    while (true) {
-      try {
-        const res = await fetch(apiUrl(path), { ...opts, headers });
-        if (!res.ok) {
-          let detail = res.statusText || `HTTP ${res.status}`;
-          try {
-            const j = await res.json();
-            detail = j.detail || JSON.stringify(j);
-          } catch {}
-          const err: any = new Error(detail);
-          err.status = res.status;
-          throw err;
-        }
-        const ct = res.headers.get("content-type") || "";
-        return ct.includes("application/json") ? res.json() : res.text();
-      } catch (err: any) {
-        const canRetry = isGet && isColdStartError(err) && !opts.signal?.aborted;
-        const elapsed = Date.now() - startedAt;
-        if (!canRetry || elapsed >= COLD_START_BUDGET_MS) {
-          if (isGet && isColdStartError(err) && !opts.signal?.aborted) {
-            const msgErr: any = new Error("雲端伺服器尚未完成啟動，請稍後重試。");
-            msgErr.status = err?.status;
-            msgErr.isColdStartTimeout = true;
-            throw msgErr;
-          }
-          throw err;
-        }
-        startWarming(true);
-        const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
-        attempt += 1;
-        await sleep(Math.min(delay, Math.max(200, COLD_START_BUDGET_MS - elapsed)), opts.signal);
+  const runFetch = async (signal?: AbortSignal | null) => {
+    const headers: Record<string, string> = { ...(opts.headers as any) };
+    if (opts.body !== undefined && !headers["Content-Type"] && !headers["content-type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+    const token = isPublicNoAuth(path) ? null : localStorage.getItem("kpl_token");
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    const startedAt = Date.now();
+    let attempt = 0;
+    let tracked = false;
+    if (isGet) {
+      tracked = true;
+      inFlightGets += 1;
+      if (inFlightGets === 1 && !warmActive && !warmDelayTimer) {
+        warmDelayTimer = setTimeout(() => {
+          if (inFlightGets > 0) startWarming(false);
+        }, WARM_HINT_DELAY_MS);
       }
     }
-  } finally {
-    if (tracked) {
-      inFlightGets = Math.max(0, inFlightGets - 1);
-      if (inFlightGets === 0) stopWarming();
+
+    try {
+      if (cacheable && typeof window !== "undefined") {
+        const pre = (window as any).__kplPrefetch;
+        if (pre && pre[path]) {
+          const p = pre[path];
+          delete pre[path];
+          const earlyData = await p;
+          if (earlyData != null) {
+            setMemCache(path, earlyData);
+            return earlyData;
+          }
+        }
+      }
+      while (true) {
+        try {
+          const fetchOpts: RequestInit = { ...opts, headers, signal: signal ?? undefined };
+          if (isGet && Object.keys(headers).length === 0) delete fetchOpts.headers;
+          const res = await fetch(apiUrl(path), fetchOpts);
+          if (!res.ok) {
+            let detail = res.statusText || `HTTP ${res.status}`;
+            try {
+              const j = await res.json();
+              detail = j.detail || JSON.stringify(j);
+            } catch {}
+            const err: any = new Error(detail);
+            err.status = res.status;
+            if (
+              res.status === 401 &&
+              token &&
+              !path.startsWith("/api/auth/login") &&
+              !path.startsWith("/api/auth/register") &&
+              !path.startsWith("/api/auth/password")
+            ) {
+              localStorage.removeItem("kpl_token");
+              if (typeof window !== "undefined") window.dispatchEvent(new Event("kpl-auth-expired"));
+            }
+            throw err;
+          }
+          const ct = res.headers.get("content-type") || "";
+          const data = ct.includes("application/json") ? await res.json() : await res.text();
+          if (cacheable) setMemCache(path, data);
+          return data;
+        } catch (err: any) {
+          const canRetry = isGet && isColdStartError(err) && !signal?.aborted;
+          const elapsed = Date.now() - startedAt;
+          if (!canRetry || elapsed >= COLD_START_BUDGET_MS) {
+            if (isGet && isColdStartError(err) && !signal?.aborted) {
+              const msgErr: any = new Error("載入逾時，請稍後重試。");
+              msgErr.status = err?.status;
+              msgErr.isColdStartTimeout = true;
+              throw msgErr;
+            }
+            throw err;
+          }
+          startWarming(true);
+          const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+          attempt += 1;
+          await sleep(Math.min(delay, Math.max(200, COLD_START_BUDGET_MS - elapsed)), signal);
+        }
+      }
+    } finally {
+      if (tracked) {
+        inFlightGets = Math.max(0, inFlightGets - 1);
+        if (inFlightGets === 0) stopWarming();
+      }
     }
+  };
+
+  if (cacheable) {
+    const shared = runFetch(null).finally(() => {
+      if (inFlight.get(path) === shared) inFlight.delete(path);
+    });
+    inFlight.set(path, shared);
+    return raceWithAbort(shared, opts.signal);
   }
+  return runFetch(opts.signal);
 }
 
 export const get = (p: string, opts: RequestInit = {}) => api(p, opts);
-export const post = (p: string, body: any) => api(p, { method: "POST", body: JSON.stringify(body) });
-export const patch = (p: string, body: any) => api(p, { method: "PATCH", body: JSON.stringify(body) });
-export const del = (p: string) => api(p, { method: "DELETE" });
+export const prefetch = (p: string) => { get(p).catch(() => {}); };
+export const post = (p: string, body: any, opts: RequestInit = {}) => api(p, { ...opts, method: "POST", body: JSON.stringify(body) });
+export const patch = (p: string, body: any, opts: RequestInit = {}) => api(p, { ...opts, method: "PATCH", body: JSON.stringify(body) });
+export const del = (p: string, opts: RequestInit = {}) => api(p, { ...opts, method: "DELETE" });
 
 export function fmtPct(v: number | null | undefined, digits = 1) {
   if (v === null || v === undefined || Number.isNaN(v)) return "—";

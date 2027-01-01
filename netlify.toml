@@ -1,0 +1,12 @@
+[build]
+  command = "npm --prefix frontend ci && npm --prefix frontend run build"
+  publish = "frontend/dist"
+
+[build.environment]
+  NODE_VERSION = "20"
+  VITE_BASE = "/"
+  VITE_API_BASE = ""
+
+[[edge_functions]]
+  path = "/api/*"
+  function = "api-proxy"

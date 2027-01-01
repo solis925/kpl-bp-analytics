@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
+import { ArrowLeft, Crosshair, Globe, Star } from "lucide-react";
 import { get, fmtPct, fmtNum, confCN, confClass, tierClass } from "../api";
 import Chart, { darkAxis, tooltipStyle } from "../Chart";
 import { getFavHeroes, toggleFavHero } from "../favorites";
 import { HeroIcon } from "../HeroIcon";
+import { HeroSplash } from "../components/HeroSplash";
+import HeroBpPlaybook from "../components/HeroBpPlaybook";
+import { laneMetaOf } from "../components/TeamBadge";
 
 export default function HeroDetail() {
   const { name } = useParams();
@@ -15,16 +19,22 @@ export default function HeroDetail() {
   const [matchupData, setMatchupData] = useState<any>(null);
 
   useEffect(() => {
-    setD(null); setMatchupData(null);
+    const ac = new AbortController();
+    setD(null); setMatchupData(null); setErr("");
     setFav(getFavHeroes().includes(name || ""));
-    get(`/api/heroes/${encodeURIComponent(name!)}`).then(setD).catch(e => setErr(e.message));
+    get(`/api/heroes/${encodeURIComponent(name!)}`, { signal: ac.signal })
+      .then((res) => { if (!ac.signal.aborted) setD(res); })
+      .catch(e => { if (!ac.signal.aborted && e?.name !== "AbortError") setErr(e.message || "載入失敗"); });
+    return () => ac.abort();
   }, [name]);
 
   useEffect(() => {
-    if (tab === "counter" && name) {
-      get(`/api/research/matchup?hero=${encodeURIComponent(name)}&mode=${matchupMode}&min_n=3`)
-        .then(setMatchupData).catch(() => {});
-    }
+    if (tab !== "counter" || !name) return;
+    const ac = new AbortController();
+    get(`/api/research/matchup?hero=${encodeURIComponent(name)}&mode=${matchupMode}&min_n=3`, { signal: ac.signal })
+      .then((res) => { if (!ac.signal.aborted) setMatchupData(res); })
+      .catch(() => {});
+    return () => ac.abort();
   }, [tab, name, matchupMode]);
 
   if (err) return <div className="error-box">{err}</div>;
@@ -34,18 +44,18 @@ export default function HeroDetail() {
   const trendOption = {
     tooltip: { ...tooltipStyle, trigger: "axis" },
     grid: { left: 8, right: 16, top: 30, bottom: 8, containLabel: true },
-    legend: { textStyle: { color: "#93a1b5" }, top: 0, itemHeight: 8, itemWidth: 12 },
+    legend: { textStyle: { color: "#a6b2c2" }, top: 0, itemHeight: 8, itemWidth: 12 },
     xAxis: { type: "category", data: trend.map((t: any) => t.bucket), ...darkAxis },
     yAxis: [
       { type: "value", name: "場次", ...darkAxis },
-      { type: "value", name: "勝率", min: 0, max: 1, axisLabel: { color: "#93a1b5", formatter: (v: number) => `${(v * 100).toFixed(0)}%` }, splitLine: { show: false } },
+      { type: "value", name: "勝率", min: 0, max: 1, axisLabel: { color: "#8694a8", formatter: (v: number) => `${(v * 100).toFixed(0)}%` }, splitLine: { show: false } },
     ],
     series: [
-      { name: "出場", type: "bar", data: trend.map((t: any) => t.pick), itemStyle: { color: "#e5a93c" }, barWidth: "48%" },
+      { name: "出場", type: "bar", data: trend.map((t: any) => t.pick), itemStyle: { color: "#e5a93c", borderRadius: [3, 3, 0, 0] }, barWidth: "48%" },
       {
         name: "勝率", type: "line", yAxisIndex: 1, smooth: true, symbolSize: 6,
-        data: trend.map((t: any) => t.winrate.rate), lineStyle: { color: "#2ecc8f", width: 2 },
-        itemStyle: { color: "#2ecc8f" },
+        data: trend.map((t: any) => t.winrate.rate), lineStyle: { color: "#22b573", width: 2 },
+        itemStyle: { color: "#22b573" },
       },
     ],
   };
@@ -61,84 +71,98 @@ export default function HeroDetail() {
   const bpOption = {
     tooltip: { ...tooltipStyle, trigger: "axis" },
     grid: { left: 8, right: 16, top: 30, bottom: 8, containLabel: true },
-    legend: { textStyle: { color: "#93a1b5" }, top: 0, itemHeight: 8, itemWidth: 12 },
+    legend: { textStyle: { color: "#a6b2c2" }, top: 0, itemHeight: 8, itemWidth: 12 },
     xAxis: { type: "category", data: hands.map(h => `#${h}`), ...darkAxis },
     yAxis: { type: "value", ...darkAxis },
     series: [
-      { name: "被 Ban", type: "bar", stack: "a", data: hands.map(h => handData[h]?.ban || 0), itemStyle: { color: "#ff5577" } },
-      { name: "被選", type: "bar", stack: "a", data: hands.map(h => handData[h]?.pick || 0), itemStyle: { color: "#3d7eff" } },
+      { name: "被 Ban", type: "bar", stack: "a", data: hands.map(h => handData[h]?.ban || 0), itemStyle: { color: "#f04e64" } },
+      { name: "被選", type: "bar", stack: "a", data: hands.map(h => handData[h]?.pick || 0), itemStyle: { color: "#3b82f6" } },
     ],
   };
 
   const wr = d.winrate || {};
   const model = d.model;
   const tier = d.model_tier;
+  const laneInfo = laneMetaOf(d.lane);
 
   return (
     <div>
-      <div className="row-between" style={{ marginBottom: 14 }}>
-        <div className="row" style={{ gap: 14 }}>
-          <HeroIcon id={d.hero_id} name={d.hero_name} size={56} />
-          <div>
-            <h1 style={{ marginBottom: 2 }}>
-              {d.hero_name}{" "}
-              {tier && <span className={tierClass(tier.tier)}
-                style={{ padding: "2px 8px", borderRadius: 6, fontSize: 13, verticalAlign: "middle" }}>
-                {tier.tier} · 第 {tier.rank} 名
-              </span>}
-            </h1>
-            <div className="muted small">
-              {d.lane || "分路未定"} · 出場 {d.pick} 局 · 被 Ban {d.ban} 局 ·
-              首 Ban {d.first_ban} 次 · 首搶 {d.first_pick} 次
+      <section className="hero-detail-banner">
+        <div className="hero-detail-banner-bg" aria-hidden="true">
+          <HeroSplash id={d.hero_id} name={d.hero_name} variant="banner" />
+        </div>
+        <div className="hero-detail-banner-scrim" aria-hidden="true" />
+        <div className="hero-detail-banner-body">
+          <div className="row-between" style={{ gap: 14 }}>
+            <div className="row" style={{ gap: 14, flexWrap: "nowrap", minWidth: 0 }}>
+              <HeroIcon id={d.hero_id} name={d.hero_name} size={62} />
+              <div style={{ minWidth: 0 }}>
+                <div className="row" style={{ gap: 8, marginBottom: 4 }}>
+                  <h1 style={{ marginBottom: 0 }}>{d.hero_name}</h1>
+                  {tier && (
+                    <span className={tierClass(tier.tier)} style={{ padding: "2px 8px", borderRadius: 6, fontSize: 12.5 }}>
+                      {tier.tier} · 第 {tier.rank} 名
+                    </span>
+                  )}
+                </div>
+                <div className="muted small">
+                  {laneInfo?.label || d.lane || "分路未定"} · 出場 {d.pick} 局 · 被 Ban {d.ban} 局 · 首 Ban {d.first_ban} 次 · 首搶 {d.first_pick} 次
+                </div>
+              </div>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <button className={`btn btn-sm ${fav ? "btn-primary" : ""}`}
+                      onClick={() => setFav(toggleFavHero(d.hero_name))}>
+                <Star size={14} strokeWidth={1.75} fill={fav ? "currentColor" : "none"} />
+                {fav ? "已收藏" : "收藏英雄"}
+              </button>
+              <Link to="/heroes" className="btn btn-sm">
+                <ArrowLeft size={14} strokeWidth={1.75} /> 回英雄榜
+              </Link>
+            </div>
+          </div>
+
+          <div className="hero-detail-metrics">
+            <div className="hero-detail-metric">
+              <div className="hero-detail-metric-label">實戰勝率</div>
+              <div className="hero-detail-metric-val" style={{ color: (wr.rate ?? 0) > 0.5 ? "var(--green)" : "var(--red)" }}>
+                {fmtPct(wr.rate)}
+              </div>
+              <div className="hero-detail-metric-sub">95% CI {fmtPct(wr.ci_low)}–{fmtPct(wr.ci_high)}</div>
+            </div>
+            <div className="hero-detail-metric">
+              <div className="hero-detail-metric-label">收縮勝率</div>
+              <div className="hero-detail-metric-val">{fmtPct(wr.shrunk)}</div>
+              <div className="hero-detail-metric-sub">
+                <span className={`pill ${confClass(wr.confidence)}`}>{confCN[wr.confidence] || wr.confidence}</span>
+              </div>
+            </div>
+            <div className="hero-detail-metric">
+              <div className="hero-detail-metric-label">出場率 / Ban 率</div>
+              <div className="hero-detail-metric-val">{fmtPct(d.pick_rate)}</div>
+              <div className="hero-detail-metric-sub">Ban 率 {fmtPct(d.ban_rate)}</div>
+            </div>
+            <div className="hero-detail-metric">
+              <div className="hero-detail-metric-label">藍 / 紅方勝率</div>
+              <div className="hero-detail-metric-val" style={{ color: "var(--blue)" }}>
+                {fmtPct(d.blue?.winrate?.rate)}
+              </div>
+              <div className="hero-detail-metric-sub">紅方 {fmtPct(d.red?.winrate?.rate)}（n={d.red?.pick}）</div>
+            </div>
+            <div className="hero-detail-metric">
+              <div className="hero-detail-metric-label">模型梯隊強度</div>
+              <div className="hero-detail-metric-val" style={{ color: "var(--accent)" }}>
+                {model ? fmtNum(model.strength, 1) : "—"}
+              </div>
+              <div className="hero-detail-metric-sub">{tier?.tier || "—"} · 50 = 聯盟平均</div>
             </div>
           </div>
         </div>
-        <div className="row">
-          <button className={`btn btn-sm ${fav ? "btn-primary" : ""}`}
-                  onClick={() => setFav(toggleFavHero(d.hero_name))}>
-            {fav ? "⭐ 已收藏" : "☆ 收藏英雄"}
-          </button>
-          <Link to="/heroes" className="btn btn-sm">← 回英雄榜</Link>
-        </div>
-      </div>
+      </section>
 
-      <div className="grid g5" style={{ marginBottom: 16 }}>
-        <div className="stat">
-          <div className="stat-label">勝率</div>
-          <div className="stat-value" style={{ fontSize: 22, color: (wr.rate ?? 0) > 0.5 ? "var(--green)" : "var(--red)" }}>
-            {fmtPct(wr.rate)}
-          </div>
-          <div className="stat-sub">95% CI {fmtPct(wr.ci_low)}–{fmtPct(wr.ci_high)}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">收縮勝率</div>
-          <div className="stat-value" style={{ fontSize: 22 }}>{fmtPct(wr.shrunk)}</div>
-          <div className="stat-sub">
-            <span className={`pill ${confClass(wr.confidence)}`}>{confCN[wr.confidence] || wr.confidence}</span>
-          </div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">出場率 / Ban 率</div>
-          <div className="stat-value" style={{ fontSize: 22 }}>{fmtPct(d.pick_rate)}</div>
-          <div className="stat-sub">Ban 率 {fmtPct(d.ban_rate)}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">藍方 / 紅方勝率</div>
-          <div className="stat-value" style={{ fontSize: 22 }}>
-            {fmtPct(d.blue?.winrate?.rate)}
-          </div>
-          <div className="stat-sub">紅方 {fmtPct(d.red?.winrate?.rate)}（n={d.red?.pick}）</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">模型梯隊強度</div>
-          <div className="stat-value" style={{ fontSize: 22 }}>
-            {model ? fmtNum(model.strength, 1) : "—"}
-          </div>
-          <div className="stat-sub">{tier?.tier || "—"} · 50 = 聯盟平均</div>
-        </div>
-      </div>
+      <HeroBpPlaybook hero={d} />
 
-      <div className="tabs">
+      <div className="tabs tabs-scroll">
         <div className={`tab ${tab === "overview" ? "active" : ""}`} onClick={() => setTab("overview")}>趨勢與 BP 位置</div>
         <div className={`tab ${tab === "synergy" ? "active" : ""}`} onClick={() => setTab("synergy")}>協同搭檔</div>
         <div className={`tab ${tab === "counter" ? "active" : ""}`} onClick={() => setTab("counter")}>對位克制（同路 / 全局）</div>
@@ -154,7 +178,7 @@ export default function HeroDetail() {
           <div className="card">
             <h2>BP 第 N 手分佈</h2>
             <div className="muted small" style={{ marginBottom: 6 }}>
-              只在 795 場有真實 BP 時序的對局統計
+              僅統計具完整 20 手真實 BP 時序的對局
             </div>
             <Chart option={bpOption} height={280} />
           </div>
@@ -204,9 +228,13 @@ export default function HeroDetail() {
             <div className="row-between">
               <div className="row">
                 <button className={`btn btn-sm ${matchupMode === "same_lane" ? "btn-primary" : ""}`}
-                        onClick={() => setMatchupMode("same_lane")}>🎯 限同位置對位</button>
+                        onClick={() => setMatchupMode("same_lane")}>
+                  <Crosshair size={13} strokeWidth={1.75} /> 限同位置對位
+                </button>
                 <button className={`btn btn-sm ${matchupMode === "all" ? "btn-primary" : ""}`}
-                        onClick={() => setMatchupMode("all")}>🌐 不限位置克制（全局）</button>
+                        onClick={() => setMatchupMode("all")}>
+                  <Globe size={13} strokeWidth={1.75} /> 不限位置克制（全局）
+                </button>
               </div>
               <Link to={`/research?tab=matchup&hero=${encodeURIComponent(d.hero_name)}`} className="small">
                 去深度研究做跨路 / 多英雄查詢 →
